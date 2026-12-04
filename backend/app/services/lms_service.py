@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import base64
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import requests
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.entities import User
+
+YELLOW_WARNING_SECONDS = 2 * 3600  # Warn yellow when <= 2 hours left on token
+
+
+def clean_lms_token(raw_token: str) -> str:
+    token = (raw_token or "").strip().strip('"').strip("'")
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token
+
+
+def decode_jwt_payload_unverified(token: str) -> Optional[Dict[str, Any]]:
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    payload_b64 = parts[1]
+    padding = "=" * (-len(payload_b64) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8")
+        data = json.loads(decoded)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def format_duration_uk(seconds: int) -> str:
+    if seconds <= 0:
+        return "0 хв"
+    hours = seconds // 3600
+    mins = (seconds % 3600) // 60
+    if hours >= 24:
+        days = hours // 24
+        rem_h = hours % 24
+        return f"{days} дн {rem_h} год"
+    if hours > 0:
+        return f"{hours} год {mins} хв"
+    return f"{mins} хв"
+
+
+def inspect_lms_token(user: User, verify_online: bool = False) -> Dict[str, Any]:
+    token = clean_lms_token(user.lms_token or "")
+    school_id = (user.lms_school_id or "").strip()
+
+    if not token:
+        return {
+            "color": "red",
+            "status": "missing",
+            "label": "LMS: немає токена",
+            "message": "Токен SendPulse ще не додано. Натисніть індикатор, щоб вставити токен.",
+            "school_id": school_id,
+            "expires_at": None,
+            "seconds_remaining": None,
+            "has_token": False,
+        }
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    payload = decode_jwt_payload_unverified(token)
+    exp_ts: Optional[int] = None
+    expires_at_iso: Optional[str] = None
+    seconds_remaining: Optional[int] = None
+
+    if payload and isinstance(payload.get("exp"), (int, float)):
+        exp_ts = int(payload["exp"])
+        expires_at_iso = datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat()
+        seconds_remaining = exp_ts - now_ts
+
+        if seconds_remaining <= 0:
+            return {
+                "color": "red",
+                "status": "expired",
+                "label": "LMS: токен стух",
+                "message": "Термін дії токена SendPulse закінчився. Натисніть, щоб замінити його.",
+                "school_id": school_id,
+                "expires_at": expires_at_iso,
+                "seconds_remaining": 0,
+                "has_token": True,
+            }
+
+    # Optional live HTTP check against SendPulse Edu API
+    online_ok: Optional[bool] = user.lms_last_api_ok
+    online_error: str = user.lms_last_error or ""
+
+    if verify_online:
+        client = SendPulseLmsClient(token)
+        ok, err_msg = client.ping_token(school_id)
+        online_ok = ok
+        online_error = err_msg
+        user.lms_last_api_ok = ok
+        user.lms_last_checked_at = datetime.now(timezone.utc)
+        user.lms_last_error = err_msg or ""
+
+    if online_ok is False:
+        return {
+            "color": "red",
+            "status": "invalid",
+            "label": "LMS: помилка доступу",
+            "message": online_error or "SendPulse відхилив токен (401/403). Натисніть, щоб оновити.",
+            "school_id": school_id,
+            "expires_at": expires_at_iso,
+            "seconds_remaining": seconds_remaining,
+            "has_token": True,
+        }
+
+    if seconds_remaining is not None:
+        left_str = format_duration_uk(seconds_remaining)
+        if seconds_remaining <= YELLOW_WARNING_SECONDS:
+            return {
+                "color": "yellow",
+                "status": "expiring_soon",
+                "label": f"LMS: ще {left_str}",
+                "message": f"Токен скоро закінчиться (залишилось {left_str}). Рекомендуємо оновити перед заливкою.",
+                "school_id": school_id,
+                "expires_at": expires_at_iso,
+                "seconds_remaining": seconds_remaining,
+                "has_token": True,
+            }
+        if not school_id:
+            return {
+                "color": "yellow",
+                "status": "missing_school_id",
+                "label": "LMS: вкажіть School ID",
+                "message": f"Токен активний (ще {left_str}), але не вказано School ID школи в SendPulse.",
+                "school_id": school_id,
+                "expires_at": expires_at_iso,
+                "seconds_remaining": seconds_remaining,
+                "has_token": True,
+            }
+        return {
+            "color": "green",
+            "status": "active",
+            "label": f"LMS: активний ({left_str})",
+            "message": f"Токен живий, дійсний ще {left_str}.",
+            "school_id": school_id,
+            "expires_at": expires_at_iso,
+            "seconds_remaining": seconds_remaining,
+            "has_token": True,
+        }
+
+    # Non-JWT opaque token
+    if online_ok is True and school_id:
+        return {
+            "color": "green",
+            "status": "active",
+            "label": "LMS: підключено",
+            "message": "Токен перевірено, SendPulse відповідає успішно.",
+            "school_id": school_id,
+            "expires_at": None,
+            "seconds_remaining": None,
+            "has_token": True,
+        }
+
+    return {
+        "color": "yellow",
+        "status": "unverified",
+        "label": "LMS: перевірте токен",
+        "message": "Не вдалося визначити час дії токена автоматично — натисніть «Перевірити зв'язок».",
+        "school_id": school_id,
+        "expires_at": None,
+        "seconds_remaining": None,
+        "has_token": True,
+    }
+
+
+# --- SendPulse Lesson Content Models (1:1 compatible with desktop app) ---
+
+class Link(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    url: Optional[str] = None
+    type: str = "link"
+    selectedTariffs: List[Any] = Field(default_factory=list)
+
+
+class ButtonBase(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    color: List[str] = Field(default_factory=lambda: ["#ffffff"])
+    background: List[str] = Field(default_factory=lambda: ["#2559aa"])
+    borderColor: List[str] = Field(default_factory=lambda: ["rgba(255, 255, 255, 0)"])
+    borderStyle: str = "solid"
+    borderWidth: int = 2
+    borderRadius: int = 8
+
+
+class Button(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    label: Optional[str] = None
+    link: Optional[Link] = None
+    size: str = "M"
+    styleType: str = "custom"
+    widthType: str = "full"
+    buttonBase: Optional[ButtonBase] = None
+    widthValue: int = 260
+    isTargetBlank: bool = True
+
+
+class Data(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    button: Optional[Button] = None
+    horizontalAlign: str = "L"
+    horizontalIndent: str = "M"
+    content: Optional[str] = None
+    files: Optional[List[Any]] = None
+    image: Optional[dict] = None
+
+
+class Element(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: Optional[str] = ""
+    name: Optional[str] = None
+    label: Optional[str] = None
+    data: Optional[Union[Data, dict, List[Any]]] = None
+
+
+class Wrapper(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: Optional[str] = ""
+    data: List[Any] = Field(default_factory=list)
+    styles: Optional[dict] = Field(
+        default_factory=lambda: {
+            "background": "#ffffff",
+            "paddingTop": "10px",
+            "paddingLeft": "10px",
+            "borderRadius": "0px",
+            "paddingRight": "10px",
+            "paddingBottom": "15px",
+        }
+    )
+    element: Optional[Element] = None
+
+
+class ContentObject(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    content: List[Wrapper] = Field(default_factory=list)
+
+
+def get_video_button_template(video_url: str, label: str = "Відео") -> dict:
+    return {
+        "id": str(uuid.uuid4()),
+        "data": [],
+        "styles": {
+            "background": "#ffffff",
+            "paddingTop": "10px",
+            "paddingLeft": "10px",
+            "borderRadius": "0px",
+            "paddingRight": "10px",
+            "paddingBottom": "15px",
+        },
+        "element": {
+            "id": str(uuid.uuid4()),
+            "data": {
+                "button": {
+                    "link": {"url": video_url, "type": "link", "selectedTariffs": []},
+                    "size": "M",
+                    "label": label,
+                    "styleType": "custom",
+                    "widthType": "full",
+                    "buttonBase": {
+                        "color": ["#373737"],
+                        "background": ["#ffed4f"],
+                        "borderColor": ["rgba(255, 255, 255, 0)"],
+                        "borderStyle": "solid",
+                        "borderWidth": 2,
+                        "borderRadius": 8,
+                    },
+                    "widthValue": 260,
+                    "description": None,
+                    "isTargetBlank": True,
+                },
+                "horizontalAlign": "L",
+                "horizontalIndent": "M",
+            },
+            "name": "button",
+            "label": "widget_button_label",
+        },
+    }
+
+
+class SendPulseContentService:
+    def update_video(self, obj: dict, video_url: str) -> dict:
+        parsed = ContentObject.model_validate(obj)
+        existing_video_buttons: List[Button] = []
+        empty_placeholder: Optional[Button] = None
+
+        for wrapper in parsed.content:
+            btn = self._get_button(wrapper)
+            if not btn:
+                continue
+
+            curr_url = (btn.link.url or "").strip() if btn.link else ""
+            if curr_url == video_url.strip():
+                return parsed.model_dump(exclude_none=True)
+
+            label = (btn.label or "").strip()
+            if label.startswith("Відео") or ("youtu.be" in curr_url or "youtube.com" in curr_url):
+                if not curr_url and not empty_placeholder:
+                    empty_placeholder = btn
+                else:
+                    existing_video_buttons.append(btn)
+
+        if empty_placeholder:
+            if not empty_placeholder.link:
+                empty_placeholder.link = Link()
+            empty_placeholder.link.url = video_url
+            idx = len(existing_video_buttons) + 1
+            empty_placeholder.label = f"Відео {idx}"
+        elif not existing_video_buttons:
+            parsed.content.append(Wrapper.model_validate(get_video_button_template(video_url, label="Відео 1")))
+        else:
+            if existing_video_buttons[0].label == "Відео":
+                existing_video_buttons[0].label = "Відео 1"
+            new_label = f"Відео {len(existing_video_buttons) + 1}"
+            parsed.content.append(Wrapper.model_validate(get_video_button_template(video_url, label=new_label)))
+
+        return parsed.model_dump(exclude_none=True)
+
+    def _get_button(self, wrapper: Wrapper) -> Optional[Button]:
+        if not wrapper.element:
+            return None
+        if isinstance(wrapper.element.data, Data):
+            return wrapper.element.data.button
+        if isinstance(wrapper.element.data, dict) and "button" in wrapper.element.data:
+            try:
+                wrapper.element.data = Data.model_validate(wrapper.element.data)
+                return wrapper.element.data.button
+            except Exception:
+                return None
+        return None
+
+
+class SendPulseLmsClient:
+    BASE_URL = "https://login.sendpulse.com/api/edu-service/api/v1"
+
+    def __init__(self, token: str):
+        self.token = clean_lms_token(token)
+        self.content_service = SendPulseContentService()
+        self.headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
+        }
+
+    def ping_token(self, school_id: str = "", sample_course_id: str = "") -> Tuple[bool, str]:
+        """Verify that SendPulse accepts the Bearer token."""
+        if not self.token:
+            return False, "Токен порожній"
+
+        # Try lightweight edu-service endpoint
+        probe_url = (
+            f"{self.BASE_URL}/courses/{school_id}/{sample_course_id}/lessons"
+            if school_id and sample_course_id
+            else f"{self.BASE_URL}/schools"
+        )
+        try:
+            res = requests.get(probe_url, headers=self.headers, timeout=8)
+            if res.status_code in (401, 403):
+                return False, f"SendPulse повернув {res.status_code} — токен недійсний або стух"
+            # Even 404 on /schools when authenticated vs 401 when unauthenticated confirms auth passed!
+            return True, ""
+        except requests.RequestException as exc:
+            return False, f"Помилка з'єднання з SendPulse: {exc}"
+
+    def sync_video(
+        self,
+        school_id: str,
+        course_id: str,
+        lesson_date: datetime,
+        video_url: str,
+    ) -> Tuple[str, Optional[str], str]:
+        """
+        Returns (status, lesson_name, details) where status is 'synced' | 'auth_error' | 'failed'
+        """
+        if not self.token:
+            return "auth_error", None, "Відсутній LMS токен"
+        if not school_id:
+            return "failed", None, "Не вказано LMS School ID"
+        if not course_id:
+            return "failed", None, "Не вказано LMS Course ID для цього курсу"
+
+        d_str = lesson_date.strftime("%d.%m.%y")
+        try:
+            lesson = self.get_lesson_by_name(school_id, course_id, d_str)
+            if not lesson:
+                return "failed", None, f"Урок з датою '{d_str}' не знайдено в курсі {course_id}"
+
+            name = lesson.get("name", "N/A")
+            lesson_id = lesson.get("id")
+            lesson_obj = self.get_lesson_content(school_id, course_id, lesson_id)
+            if not lesson_obj:
+                return "failed", name, "Не вдалося завантажити вміст уроку"
+
+            updated = self.content_service.update_video(lesson_obj, video_url)
+            url = f"{self.BASE_URL}/courses/{school_id}/{course_id}/lesson/{lesson_id}"
+            body = {
+                **lesson,
+                **lesson_obj,
+                "content": updated["content"],
+                "courseId": int(course_id),
+            }
+            res = requests.put(url, headers=self.headers, json=body, timeout=15)
+            if res.status_code in (401, 403):
+                return "auth_error", name, "Токен LMS стух (401/403)"
+            if res.status_code in (200, 204):
+                return "synced", name, "Кнопку відео оновлено"
+            return "failed", name, f"Помилка API SendPulse ({res.status_code})"
+        except RuntimeError as exc:
+            if "LMS_AUTH_ERROR" in str(exc):
+                return "auth_error", None, "Токен LMS стух (401/403)"
+            return "failed", None, str(exc)
+        except Exception as exc:
+            return "failed", None, str(exc)
+
+    def get_lessons(self, sid: str, cid: str, content: bool = False) -> List[Any]:
+        url = f"{self.BASE_URL}/courses/{sid}/{cid}/lessons"
+        if content:
+            url += "/content"
+        res = requests.get(url, headers=self.headers, timeout=15)
+        if res.status_code in (401, 403):
+            raise RuntimeError("LMS_AUTH_ERROR")
+        if res.status_code != 200:
+            return []
+        data = res.json()
+        return data if isinstance(data, list) else data.get("data", [])
+
+    def get_lesson_by_name(self, sid: str, cid: str, date_fragment: str) -> Optional[Dict[str, Any]]:
+        lessons_raw = self.get_lessons(sid, cid)
+        for sec in reversed(lessons_raw):
+            if not isinstance(sec, dict):
+                continue
+            for les in reversed(sec.get("lessons", [])):
+                if isinstance(les, dict) and date_fragment in (les.get("name") or ""):
+                    return les
+        return None
+
+    def get_lesson_content(self, sid: str, cid: str, lid: Any) -> Optional[Dict[str, Any]]:
+        for les in reversed(self.get_lessons(sid, cid, content=True)):
+            if isinstance(les, dict) and les.get("id") == lid:
+                return les
+        return None

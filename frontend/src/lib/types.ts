@@ -1,0 +1,99 @@
+export type LmsIndicatorColor = 'green' | 'yellow' | 'red';
+
+export interface LmsHealth {
+  color: LmsIndicatorColor;
+  status: string;
+  label: string;
+  message: string;
+  school_id: string;
+  expires_at: string | null;
+  seconds_remaining: number | null;
+  has_token: boolean;
+}
+
+export interface YoutubeStatus {
+  connected: boolean;
+  source: 'personal' | 'shared' | 'none';
+  has_client_secret: boolean;
+  channel_title: string | null;
+}
+
+export interface UserProfile {
+  id: number;
+  email: string;
+  name: string;
+  role: string;
+  timezone: string;
+  lms_school_id: string;
+  lms_health: LmsHealth;
+  youtube: YoutubeStatus;
+  created_at: string | null;
+}
+
+export interface ThumbnailItem {
+  id: number;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  was_compressed: boolean;
+  created_at: string | null;
+}
+
+export interface ScheduleSlotItem {
+  id: number;
+  day_of_week: string;
+  start_time: string;
+  duration_minutes: number;
+  course_name: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  thumbnail_name: string | null;
+  color: string;
+}
+
+export interface CourseOption {
+  course_name: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  color: string;
+}
+
+export interface PreviewItem {
+  folder_name: string;
+  mp4_filename: string;
+  size_bytes: number;
+  recording_dt_iso: string;
+  lesson_date_str: string;
+  matched_slot_id: number | null;
+  course_name: string;
+  part_suffix: string;
+  youtube_title: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  status: 'ready' | 'unmatched' | 'already_uploaded' | 'no_video';
+  already_youtube_url: string | null;
+  lms_status: string | null;
+  record_id: number | null;
+}
+
+export interface UploadRecordItem {
+  id: number;
+  folder_name: string;
+  recording_dt_iso: string;
+  lesson_date_str: string;
+  timezone_used: string;
+  course_name: string;
+  part_suffix: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  youtube_video_id: string | null;
+  youtube_url: string | null;
+  youtube_status: string;
+  youtube_details: string;
+  lms_lesson_name: string | null;
+  lms_status: string;
+  lms_details: string;
+  created_at: string | null;
+}

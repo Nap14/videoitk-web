@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+import jwt
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models.entities import Thumbnail, User
+from app.services.thumbnail_service import (
+    delete_user_thumbnail,
+    get_thumbnail_file_path,
+    process_and_store_thumbnail,
+)
+
+router = APIRouter(prefix="/api/thumbnails", tags=["thumbnails"])
+
+
+def serialize_thumbnail(t: Thumbnail) -> Dict[str, Any]:
+    return {
+        "id": t.id,
+        "name": t.name,
+        "mime_type": t.mime_type,
+        "size_bytes": t.size_bytes,
+        "width": t.width,
+        "height": t.height,
+        "was_compressed": t.was_compressed,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+    }
+
+
+@router.get("")
+def list_thumbnails(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    items = (
+        db.query(Thumbnail)
+        .filter(Thumbnail.user_id == user.id)
+        .order_by(Thumbnail.name.asc())
+        .all()
+    )
+    return {"thumbnails": [serialize_thumbnail(t) for t in items]}
+
+
+@router.post("")
+async def upload_thumbnails(
+    files: List[UploadFile] = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    saved: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    for f in files:
+        raw = await f.read()
+        try:
+            thumb = process_and_store_thumbnail(db, user, f.filename or "thumbnail.jpg", raw)
+            saved.append(serialize_thumbnail(thumb))
+        except ValueError as exc:
+            errors.append(f"{f.filename}: {exc}")
+
+    if not saved and errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+
+    return {"uploaded": saved, "errors": errors}
+
+
+@router.get("/{thumb_id}/image")
+def serve_thumbnail_image(
+    thumb_id: int,
+    token: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """
+    Serves the teacher's private thumbnail image (supports JWT via ?token=... for <img> tags).
+    """
+    if not token:
+        raise HTTPException(status_code=401, detail="Необхідний токен доступу")
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        user_id = int(payload["sub"])
+    except Exception:
+        raise HTTPException(status_code=401, detail="Недійсний токен")
+
+    thumb = (
+        db.query(Thumbnail)
+        .filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user_id)
+        .first()
+    )
+    if not thumb:
+        raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
+
+    path = get_thumbnail_file_path(user_id, thumb)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Файл обкладинки відсутній на диску")
+
+    return FileResponse(str(path), media_type=thumb.mime_type)
+
+
+@router.delete("/{thumb_id}")
+def delete_thumbnail(
+    thumb_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    ok = delete_user_thumbnail(db, user, thumb_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
+    return {"deleted": True}

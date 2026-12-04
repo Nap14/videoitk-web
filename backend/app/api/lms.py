@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import csv
+import io
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models.entities import ScheduleSlot, UploadRecord, User
+from app.services.lms_service import SendPulseLmsClient, clean_lms_token, inspect_lms_token
+from app.services.schedule_matcher import match_datetime_to_slot, safe_zoneinfo
+
+router = APIRouter(prefix="/api/lms", tags=["lms"])
+
+
+class UpdateLmsTokenRequest(BaseModel):
+    lms_token: str
+    lms_school_id: Optional[str] = None
+    verify_online: bool = True
+
+
+def _get_sample_course_id(db: Session, user_id: int) -> str:
+    slot = (
+        db.query(ScheduleSlot)
+        .filter(ScheduleSlot.user_id == user_id, ScheduleSlot.lms_course_id != "")
+        .first()
+    )
+    return slot.lms_course_id if slot else ""
+
+
+@router.get("/status")
+def get_lms_status(
+    verify: bool = Query(default=False),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    if verify and user.lms_token:
+        sample_cid = _get_sample_course_id(db, user.id)
+        client = SendPulseLmsClient(user.lms_token)
+        ok, err = client.ping_token(user.lms_school_id, sample_cid)
+        user.lms_last_api_ok = ok
+        user.lms_last_checked_at = datetime.now(timezone.utc)
+        user.lms_last_error = err
+        db.commit()
+        db.refresh(user)
+
+    return inspect_lms_token(user, verify_online=False)
+
+
+@router.put("/token")
+def update_lms_token(
+    req: UpdateLmsTokenRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    user.lms_token = clean_lms_token(req.lms_token)
+    if req.lms_school_id is not None:
+        user.lms_school_id = req.lms_school_id.strip()
+    user.lms_token_updated_at = datetime.now(timezone.utc)
+    user.lms_last_api_ok = None
+    user.lms_last_error = ""
+
+    if req.verify_online and user.lms_token:
+        sample_cid = _get_sample_course_id(db, user.id)
+        client = SendPulseLmsClient(user.lms_token)
+        ok, err = client.ping_token(user.lms_school_id, sample_cid)
+        user.lms_last_api_ok = ok
+        user.lms_last_checked_at = datetime.now(timezone.utc)
+        user.lms_last_error = err
+
+    db.commit()
+    db.refresh(user)
+    return inspect_lms_token(user, verify_online=False)
+
+
+def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> UploadRecord:
+    if not rec.youtube_url:
+        rec.lms_status = "skipped"
+        rec.lms_details = "Немає посилання на YouTube"
+        db.commit()
+        return rec
+
+    if not rec.lms_course_id:
+        rec.lms_status = "skipped"
+        rec.lms_details = "Не вказано LMS Course ID"
+        db.commit()
+        return rec
+
+    try:
+        dt = datetime.strptime(rec.lesson_date_str, "%d.%m.%Y %H:%M")
+    except ValueError:
+        rec.lms_status = "failed"
+        rec.lms_details = f"Некоректний формат дати уроку: {rec.lesson_date_str}"
+        db.commit()
+        return rec
+
+    client = SendPulseLmsClient(user.lms_token)
+    st, lesson_name, details = client.sync_video(
+        school_id=user.lms_school_id,
+        course_id=rec.lms_course_id,
+        lesson_date=dt,
+        video_url=rec.youtube_url,
+    )
+    rec.lms_status = st
+    rec.lms_lesson_name = lesson_name
+    rec.lms_details = details
+
+    if st == "auth_error":
+        user.lms_last_api_ok = False
+        user.lms_last_error = details
+    elif st == "synced":
+        user.lms_last_api_ok = True
+        user.lms_last_error = ""
+    user.lms_last_checked_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+@router.post("/sync-record/{record_id}")
+def sync_record_endpoint(
+    record_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    rec = (
+        db.query(UploadRecord)
+        .filter(UploadRecord.id == record_id, UploadRecord.user_id == user.id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Запис не знайдено")
+
+    updated = sync_single_upload_record(db, user, rec)
+    return {
+        "record_id": updated.id,
+        "lms_status": updated.lms_status,
+        "lms_lesson_name": updated.lms_lesson_name,
+        "lms_details": updated.lms_details,
+        "lms_health": inspect_lms_token(user, verify_online=False),
+    }
+
+
+@router.post("/retry-pending")
+def retry_all_pending_lms(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    pending = (
+        db.query(UploadRecord)
+        .filter(
+            UploadRecord.user_id == user.id,
+            UploadRecord.youtube_url.isnot(None),
+            UploadRecord.lms_status.in_(["pending", "failed", "auth_error"]),
+        )
+        .order_by(UploadRecord.id.asc())
+        .all()
+    )
+    synced_count = 0
+    failed_count = 0
+    for rec in pending:
+        sync_single_upload_record(db, user, rec)
+        if rec.lms_status == "synced":
+            synced_count += 1
+        else:
+            failed_count += 1
+            if rec.lms_status == "auth_error":
+                break
+
+    return {
+        "processed": len(pending),
+        "synced": synced_count,
+        "failed": failed_count,
+        "lms_health": inspect_lms_token(user, verify_online=False),
+    }
+
+
+@router.post("/sync-csv")
+async def sync_from_youtube_csv(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Mode 3 compatibility: sync LMS lessons from an uploaded YouTube CSV report."""
+    raw = (await file.read()).decode("utf-8-sig", errors="replace")
+    rows = list(csv.reader(io.StringIO(raw)))
+    if len(rows) <= 1:
+        raise HTTPException(status_code=400, detail="CSV файл порожній або не містить рядків")
+
+    slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
+    sched_tz = user.timezone or "Europe/Kyiv"
+    results: List[Dict[str, Any]] = []
+
+    for row in rows[1:]:
+        if len(row) < 3:
+            continue
+        date_str, course_label, yt_url = row[0].strip(), row[1].strip(), row[2].strip()
+        if not yt_url:
+            continue
+        try:
+            dt = datetime.strptime(date_str, "%d.%m.%Y %H:%M").replace(tzinfo=safe_zoneinfo(sched_tz))
+        except ValueError:
+            results.append({"date": date_str, "course": course_label, "status": "skipped", "details": "Невірна дата"})
+            continue
+
+        slot = match_datetime_to_slot(dt, slots, sched_tz)
+        lms_cid = slot.lms_course_id if slot else ""
+        rec = UploadRecord(
+            user_id=user.id,
+            folder_name=f"CSV Import ({date_str})",
+            recording_dt_iso=dt.isoformat(),
+            lesson_date_str=date_str,
+            timezone_used=sched_tz,
+            course_name=course_label,
+            lms_course_id=lms_cid,
+            youtube_url=yt_url,
+            youtube_status="already_uploaded",
+            lms_status="pending",
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+        sync_single_upload_record(db, user, rec)
+        results.append(
+            {
+                "id": rec.id,
+                "date": date_str,
+                "course": course_label,
+                "lms_lesson_name": rec.lms_lesson_name,
+                "status": rec.lms_status,
+                "details": rec.lms_details,
+            }
+        )
+        if rec.lms_status == "auth_error":
+            break
+
+    return {"results": results, "lms_health": inspect_lms_token(user, verify_online=False)}

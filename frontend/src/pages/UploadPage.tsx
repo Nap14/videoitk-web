@@ -1,0 +1,677 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  FileSpreadsheet,
+  FolderOpen,
+  Play,
+  RefreshCw,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { apiFetch, getStoredToken } from '../lib/api';
+import {
+  type LocalZoomFolder,
+  markAndOptionallyCleanupFolder,
+  scanViaDirectoryPicker,
+  scanViaFileList,
+  supportsDirectoryPicker,
+} from '../lib/folderScanner';
+import { formatBytes } from '../lib/timezones';
+import type {
+  CourseOption,
+  LmsHealth,
+  PreviewItem,
+  ThumbnailItem,
+  UploadRecordItem,
+} from '../lib/types';
+import { uploadVideoResumable } from '../lib/youtubeUploader';
+
+interface UploadPageProps {
+  activeTimezone: string;
+  onLmsHealthChange: (health: LmsHealth) => void;
+}
+
+interface EditableRow extends PreviewItem {
+  selected: boolean;
+  progress: number;
+  liveStatus: string;
+  uploadError?: string;
+}
+
+export const UploadPage: React.FC<UploadPageProps> = ({
+  activeTimezone,
+  onLmsHealthChange,
+}) => {
+  const [mode, setMode] = useState<'1' | '2' | '3'>('1');
+  const [rootFolderName, setRootFolderName] = useState<string>('');
+  const [localFolders, setLocalFolders] = useState<LocalZoomFolder[]>([]);
+  const [rows, setRows] = useState<EditableRow[]>([]);
+  const [courses, setCourses] = useState<CourseOption[]>([]);
+  const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
+  const [deleteLocalAfterUpload, setDeleteLocalAfterUpload] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+
+  const fallbackInputRef = useRef<HTMLInputElement | null>(null);
+
+  const appendLog = (msg: string) => {
+    const ts = new Date().toLocaleTimeString('uk-UA', { hour12: false });
+    setLogs((prev) => [...prev, `[${ts}] ${msg}`]);
+  };
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [schedRes, thumbRes] = await Promise.all([
+          apiFetch<{ courses: CourseOption[] }>('/api/schedule'),
+          apiFetch<{ thumbnails: ThumbnailItem[] }>('/api/thumbnails'),
+        ]);
+        setCourses(schedRes.courses || []);
+        setThumbnails(thumbRes.thumbnails || []);
+      } catch {
+        // ignore initial fetch error
+      }
+    })();
+  }, []);
+
+  // Re-run preview automatically whenever teacher changes activeTimezone in Header!
+  useEffect(() => {
+    if (localFolders.length > 0 && !running) {
+      void buildPreview(localFolders, activeTimezone);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTimezone]);
+
+  const buildPreview = async (scanned: LocalZoomFolder[], tz: string) => {
+    setScanning(true);
+    try {
+      const res = await apiFetch<{ items: PreviewItem[] }>('/api/uploads/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          recording_timezone: tz,
+          folders: scanned.map((f) => ({
+            folder_name: f.folderName,
+            mp4_filename: f.mp4Filename,
+            size_bytes: f.sizeBytes,
+            marker_video_id: f.markerVideoId,
+          })),
+        }),
+      });
+
+      const mapped: EditableRow[] = res.items.map((item) => ({
+        ...item,
+        selected: item.status === 'ready',
+        progress: item.status === 'already_uploaded' ? 100 : 0,
+        liveStatus: '',
+      }));
+      setRows(mapped);
+      appendLog(
+        `Проскановано папок: ${mapped.length} (готово до заливки: ${
+          mapped.filter((r) => r.status === 'ready').length
+        }, пояс: ${tz})`
+      );
+    } catch (err) {
+      appendLog(`Помилка аналізу папок: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handlePickFolderModern = async () => {
+    try {
+      const { rootName, folders } = await scanViaDirectoryPicker();
+      setRootFolderName(rootName);
+      setLocalFolders(folders);
+      await buildPreview(folders, activeTimezone);
+    } catch (err) {
+      if ((err as DOMException)?.name !== 'AbortError') {
+        appendLog(`Не вдалося відкрити папку: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+
+  const handleFallbackInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    const { rootName, folders } = await scanViaFileList(e.target.files);
+    setRootFolderName(rootName);
+    setLocalFolders(folders);
+    await buildPreview(folders, activeTimezone);
+  };
+
+  const handleCourseOverride = (idx: number, courseName: string) => {
+    const matchedCourse = courses.find((c) => c.course_name === courseName);
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const datePart = r.lesson_date_str.split(' ')[0] || '';
+        const newCourse = courseName;
+        return {
+          ...r,
+          course_name: newCourse,
+          lms_course_id: matchedCourse ? matchedCourse.lms_course_id : r.lms_course_id,
+          thumbnail_id: matchedCourse ? matchedCourse.thumbnail_id : r.thumbnail_id,
+          youtube_title: newCourse && datePart ? `${newCourse}/${datePart}${r.part_suffix}` : '',
+          status: newCourse && r.mp4_filename ? 'ready' : r.status,
+          selected: Boolean(newCourse && r.mp4_filename && !r.already_youtube_url),
+        };
+      })
+    );
+  };
+
+  const updateRowField = <K extends keyof EditableRow>(
+    idx: number,
+    key: K,
+    value: EditableRow[K]
+  ) => {
+    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [key]: value } : r)));
+  };
+
+  const runCsvOnlyMode = async () => {
+    if (!csvFile) {
+      appendLog('Оберіть CSV-файл зі звітом YouTube для синхронізації LMS');
+      return;
+    }
+    setRunning(true);
+    appendLog(`Запуск синхронізації SendPulse LMS із файлу ${csvFile.name}...`);
+    try {
+      const fd = new FormData();
+      fd.append('file', csvFile);
+      const token = getStoredToken();
+      const res = await fetch('/api/lms/sync-csv', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Помилка синхронізації CSV');
+      }
+      if (data.lms_health) {
+        onLmsHealthChange(data.lms_health);
+      }
+      for (const r of data.results || []) {
+        appendLog(`${r.date} | ${r.course} -> LMS: ${r.status} (${r.details})`);
+      }
+      appendLog('Синхронізацію з CSV завершено!');
+    } catch (err) {
+      appendLog(`Помилка: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const startBatchUpload = async () => {
+    if (mode === '3') {
+      await runCsvOnlyMode();
+      return;
+    }
+
+    const targets = rows
+      .map((r, idx) => ({ row: r, idx }))
+      .filter(({ row }) => row.selected && row.mp4_filename && row.course_name.trim());
+
+    if (targets.length === 0) {
+      appendLog('Не обрано жодного запису з курсом та відеофайлом для завантаження.');
+      return;
+    }
+
+    setRunning(true);
+    appendLog(`Старт обробки ${targets.length} уроків (режим: ${mode === '1' ? 'YouTube + LMS' : 'Тільки YouTube'})...`);
+
+    const localMap = new Map(localFolders.map((f) => [f.folderName, f]));
+
+    for (const { row, idx } of targets) {
+      const localObj = localMap.get(row.folder_name);
+      if (!localObj || !localObj.mp4File) {
+        updateRowField(idx, 'uploadError', 'Локальний .mp4 файл недоступний');
+        continue;
+      }
+
+      try {
+        updateRowField(idx, 'liveStatus', 'Ініціалізація сесії YouTube...');
+        updateRowField(idx, 'uploadError', undefined);
+        appendLog(`Підготовка до заливки: ${row.course_name}${row.part_suffix} (${row.lesson_date_str})`);
+
+        const initRes = await apiFetch<{
+          record_id: number;
+          upload_url: string;
+          youtube_title: string;
+        }>('/api/uploads/init', {
+          method: 'POST',
+          body: JSON.stringify({
+            folder_name: row.folder_name,
+            recording_dt_iso: row.recording_dt_iso,
+            lesson_date_str: row.lesson_date_str,
+            timezone_used: activeTimezone,
+            course_name: row.course_name.trim(),
+            part_suffix: row.part_suffix,
+            lms_course_id: row.lms_course_id.trim(),
+            thumbnail_id: row.thumbnail_id,
+            file_size_bytes: localObj.mp4File.size,
+            mime_type: localObj.mp4File.type || 'video/mp4',
+          }),
+        });
+
+        const videoId = await uploadVideoResumable({
+          recordId: initRes.record_id,
+          uploadUrl: initRes.upload_url,
+          file: localObj.mp4File,
+          onProgress: (pct, transportMode) => {
+            updateRowField(idx, 'progress', pct);
+            updateRowField(
+              idx,
+              'liveStatus',
+              `YouTube: ${pct}% (${transportMode === 'direct' ? 'прямий потік' : 'через сервер'})`
+            );
+          },
+        });
+
+        updateRowField(idx, 'liveStatus', 'Обкладинка, плейлист та LMS...');
+        const compRes = await apiFetch<{
+          record: UploadRecordItem;
+          lms_health: LmsHealth;
+        }>(`/api/uploads/${initRes.record_id}/complete`, {
+          method: 'POST',
+          body: JSON.stringify({
+            youtube_video_id: videoId,
+            sync_lms: mode === '1',
+          }),
+        });
+
+        onLmsHealthChange(compRes.lms_health);
+
+        const cleanupNote = await markAndOptionallyCleanupFolder(
+          localObj,
+          videoId,
+          deleteLocalAfterUpload
+        );
+
+        setRows((prev) =>
+          prev.map((r, i) =>
+            i === idx
+              ? {
+                  ...r,
+                  selected: false,
+                  status: 'already_uploaded',
+                  already_youtube_url: compRes.record.youtube_url,
+                  lms_status: compRes.record.lms_status,
+                  record_id: compRes.record.id,
+                  progress: 100,
+                  liveStatus: `Готово! LMS: ${compRes.record.lms_status}${
+                    cleanupNote ? ` (${cleanupNote})` : ''
+                  }`,
+                }
+              : r
+          )
+        );
+
+        appendLog(
+          `✅ Завантажено: ${compRes.record.youtube_url} | LMS: ${compRes.record.lms_status} (${compRes.record.lms_details})`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        updateRowField(idx, 'uploadError', msg);
+        updateRowField(idx, 'liveStatus', 'Помилка');
+        appendLog(`❌ Помилка (${row.folder_name}): ${msg}`);
+      }
+    }
+
+    appendLog('Пакетну обробку завершено.');
+    setRunning(false);
+  };
+
+  const hasHandles = localFolders.some((f) => Boolean(f.parentDirHandle));
+
+  return (
+    <div className="space-y-6">
+      {/* Top Control Card */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-white">Автоматизація завантаження записів</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Оберіть вашу локальну папку Zoom — система розпізнає дати уроків за поясом{' '}
+              <span className="font-mono text-indigo-300">{activeTimezone}</span>, згрупує частини (Ч1/Ч2) і завантажить відео.
+            </p>
+          </div>
+
+          {/* Mode Selector */}
+          <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-800 bg-slate-950 p-1">
+            {[
+              { id: '1', label: 'Повний цикл (YouTube + LMS)' },
+              { id: '2', label: 'Тільки YouTube' },
+              { id: '3', label: 'LMS із CSV' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                disabled={running}
+                onClick={() => setMode(m.id as '1' | '2' | '3')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  mode === m.id
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mode === '3' ? (
+          <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+            <FileSpreadsheet className="h-6 w-6 text-emerald-400" />
+            <input
+              type="file"
+              accept=".csv"
+              onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+              className="text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-700"
+            />
+            <button
+              type="button"
+              disabled={running || !csvFile}
+              onClick={startBatchUpload}
+              className="ml-auto inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              <Play className="h-4 w-4" />
+              Синхронізувати уроки в LMS
+            </button>
+          </div>
+        ) : (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              {supportsDirectoryPicker() ? (
+                <button
+                  type="button"
+                  disabled={running || scanning}
+                  onClick={handlePickFolderModern}
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 border border-slate-700"
+                >
+                  <FolderOpen className="h-4 w-4 text-indigo-400" />
+                  {rootFolderName ? `Папка: ${rootFolderName}` : 'Обрати папку Zoom'}
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                disabled={running || scanning}
+                onClick={() => fallbackInputRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+              >
+                <FolderOpen className="h-4 w-4 text-slate-400" />
+                {supportsDirectoryPicker()
+                  ? 'Альтернативний вибір папки'
+                  : rootFolderName
+                  ? `Папка: ${rootFolderName}`
+                  : 'Обрати папку Zoom'}
+              </button>
+
+              <input
+                ref={fallbackInputRef}
+                type="file"
+                multiple
+                onChange={handleFallbackInput}
+                className="hidden"
+                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+              />
+
+              {localFolders.length > 0 && (
+                <button
+                  type="button"
+                  disabled={running || scanning}
+                  onClick={() => buildPreview(localFolders, activeTimezone)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                  Оновити звірку
+                </button>
+              )}
+
+              {hasHandles && (
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deleteLocalAfterUpload}
+                    onChange={(e) => setDeleteLocalAfterUpload(e.target.checked)}
+                    className="rounded border-slate-700 bg-slate-900 text-indigo-500"
+                  />
+                  <Trash2 className="h-3.5 w-3.5 text-slate-400" />
+                  Видаляти залиті підпапки з диска
+                </label>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={running || rows.filter((r) => r.selected).length === 0}
+              onClick={startBatchUpload}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-500 disabled:opacity-40"
+            >
+              <Play className="h-4 w-4" />
+              {running
+                ? 'Виконується завантаження...'
+                : `Запустити (${rows.filter((r) => r.selected).length})`}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Preview Table */}
+      {mode !== '3' && rows.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 bg-slate-950/80 text-slate-400 uppercase">
+                <tr>
+                  <th className="px-4 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      disabled={running}
+                      checked={rows.length > 0 && rows.every((r) => r.selected)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setRows((prev) =>
+                          prev.map((r) =>
+                            r.mp4_filename ? { ...r, selected: checked } : r
+                          )
+                        );
+                      }}
+                      className="rounded border-slate-700 bg-slate-900"
+                    />
+                  </th>
+                  <th className="px-4 py-3">Дата / Папка Zoom</th>
+                  <th className="px-4 py-3">Курс (з розкладу або вручну)</th>
+                  <th className="px-4 py-3">LMS ID & Обкладинка</th>
+                  <th className="px-4 py-3">Статус / Прогрес</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {rows.map((row, idx) => (
+                  <tr
+                    key={row.folder_name}
+                    className={`transition ${
+                      row.selected ? 'bg-indigo-950/15' : 'hover:bg-slate-900/50'
+                    }`}
+                  >
+                    <td className="px-4 py-3 align-top">
+                      <input
+                        type="checkbox"
+                        disabled={running || !row.mp4_filename}
+                        checked={row.selected}
+                        onChange={(e) => updateRowField(idx, 'selected', e.target.checked)}
+                        className="mt-1 rounded border-slate-700 bg-slate-900"
+                      />
+                    </td>
+
+                    <td className="px-4 py-3 align-top">
+                      <div className="font-semibold text-slate-100">
+                        {row.lesson_date_str}
+                        {row.part_suffix && (
+                          <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] text-indigo-300">
+                            {row.part_suffix.trim()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 max-w-xs truncate text-[11px] text-slate-400" title={row.folder_name}>
+                        {row.folder_name}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {row.mp4_filename
+                          ? `${row.mp4_filename} (${formatBytes(row.size_bytes)})`
+                          : 'Немає .mp4 у папці'}
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3 align-top">
+                      <div className="space-y-1.5 max-w-xs">
+                        {courses.length > 0 && (
+                          <select
+                            disabled={running}
+                            value={courses.some((c) => c.course_name === row.course_name) ? row.course_name : ''}
+                            onChange={(e) => {
+                              if (e.target.value) handleCourseOverride(idx, e.target.value);
+                            }}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                          >
+                            <option value="">
+                              {row.course_name ? '— Змінити курс зі списку —' : '— Оберіть курс —'}
+                            </option>
+                            {courses.map((c) => (
+                              <option key={c.course_name} value={c.course_name}>
+                                {c.course_name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <input
+                          type="text"
+                          disabled={running}
+                          value={row.course_name}
+                          onChange={(e) => handleCourseOverride(idx, e.target.value)}
+                          placeholder="Назва курсу для YouTube..."
+                          className="w-full rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs text-white placeholder-slate-500"
+                        />
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3 align-top">
+                      <div className="flex flex-col gap-1.5 max-w-[190px]">
+                        <input
+                          type="text"
+                          disabled={running}
+                          value={row.lms_course_id}
+                          onChange={(e) => updateRowField(idx, 'lms_course_id', e.target.value)}
+                          placeholder="LMS Course ID"
+                          className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-200 placeholder-slate-500"
+                        />
+                        <select
+                          disabled={running}
+                          value={row.thumbnail_id ?? ''}
+                          onChange={(e) =>
+                            updateRowField(
+                              idx,
+                              'thumbnail_id',
+                              e.target.value ? Number(e.target.value) : null
+                            )
+                          }
+                          className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-300"
+                        >
+                          <option value="">Без обкладинки</option>
+                          {thumbnails.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              🖼 {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3 align-top min-w-[220px]">
+                      {row.already_youtube_url ? (
+                        <div className="space-y-1">
+                          <a
+                            href={row.already_youtube_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:underline"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Завантажено на YouTube
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                          {row.lms_status && (
+                            <div className="text-[11px] text-slate-400">
+                              Статус LMS: <span className="font-semibold text-slate-200">{row.lms_status}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : row.status === 'no_video' ? (
+                        <span className="text-slate-500">Пропущено (немає .mp4)</span>
+                      ) : row.status === 'unmatched' && !row.course_name ? (
+                        <span className="text-amber-400">
+                          Не знайдено в розкладі — оберіть курс вручну
+                        </span>
+                      ) : (
+                        <span className="text-indigo-300 font-medium">Готово до заливки</span>
+                      )}
+
+                      {(row.progress > 0 || row.liveStatus) && (
+                        <div className="mt-2 space-y-1">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              className="h-full bg-indigo-500 transition-all duration-300"
+                              style={{ width: `${row.progress}%` }}
+                            />
+                          </div>
+                          {row.liveStatus && (
+                            <div className="text-[11px] text-slate-300">{row.liveStatus}</div>
+                          )}
+                        </div>
+                      )}
+
+                      {row.uploadError && (
+                        <div className="mt-1 text-[11px] text-rose-400">{row.uploadError}</div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Console Log Panel */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+            <Terminal className="h-4 w-4 text-indigo-400" />
+            Журнал виконання
+          </div>
+          {logs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setLogs([])}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              Очистити
+            </button>
+          )}
+        </div>
+        <div className="h-40 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950 p-3 font-mono text-xs text-slate-300 space-y-1">
+          {logs.length === 0 ? (
+            <div className="text-slate-500">
+              Очікування дій... Оберіть папку із записами Zoom, щоб побачити прев&apos;ю уроків.
+            </div>
+          ) : (
+            logs.map((line, i) => <div key={i}>{line}</div>)
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

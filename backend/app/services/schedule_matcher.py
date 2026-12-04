@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy.orm import Session
+
+from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
+
+DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def safe_zoneinfo(tz_name: str, fallback: str = "Europe/Kyiv") -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, Exception):
+        return ZoneInfo(fallback)
+
+
+def parse_zoom_folder_datetime(folder_name: str, tz_name: str) -> Optional[datetime]:
+    """
+    Parse timestamp from Zoom local recording folder name, e.g.:
+    '2026-11-10 18.00.00 Zoom Meeting' or '2026-11-10 18-00-00 ...'
+    """
+    base = os.path.basename(folder_name.strip().rstrip("/\\"))
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})\s+(\d{2})[.:-](\d{2})[.:-](\d{2})", base)
+    if not m:
+        return None
+    dt_naive_str = f"{m.group(1)} {m.group(2)}:{m.group(3)}:{m.group(4)}"
+    try:
+        naive = datetime.strptime(dt_naive_str, "%Y-%m-%d %H:%M:%S")
+        return naive.replace(tzinfo=safe_zoneinfo(tz_name))
+    except ValueError:
+        return None
+
+
+def match_datetime_to_slot(
+    rec_dt: datetime,
+    slots: List[ScheduleSlot],
+    schedule_tz_name: str,
+) -> Optional[ScheduleSlot]:
+    sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz_name))
+    day_name = sched_dt.strftime("%A")
+    v_min = sched_dt.hour * 60 + sched_dt.minute
+
+    day_slots: List[Tuple[int, ScheduleSlot]] = []
+    for s in slots:
+        if s.day_of_week != day_name:
+            continue
+        try:
+            h, m = map(int, s.start_time.split(":"))
+            day_slots.append((h * 60 + m, s))
+        except Exception:
+            continue
+
+    day_slots.sort(key=lambda x: x[0])
+
+    for i, (l_min, slot) in enumerate(day_slots):
+        start_min = l_min - 5
+        duration = int(slot.duration_minutes or 50)
+        if i + 1 < len(day_slots):
+            next_l_min = day_slots[i + 1][0]
+            end_min = min(l_min + duration + 5, next_l_min - 5)
+        else:
+            end_min = l_min + duration + 5
+
+        if start_min <= v_min < end_min:
+            return slot
+
+    return None
+
+
+def preview_scanned_folders(
+    db: Session,
+    user: User,
+    items: List[Dict[str, Any]],
+    recording_timezone: str,
+) -> List[Dict[str, Any]]:
+    """
+    Given folder metadata scanned in the teacher's browser (no video bytes sent!),
+    match against teacher's schedule, compute Ч1/Ч2 multi-part suffixes, and check upload history.
+    """
+    slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
+    existing_records = (
+        db.query(UploadRecord)
+        .filter(UploadRecord.user_id == user.id)
+        .order_by(UploadRecord.id.desc())
+        .all()
+    )
+    existing_by_folder: Dict[str, UploadRecord] = {}
+    for r in existing_records:
+        if r.folder_name not in existing_by_folder:
+            existing_by_folder[r.folder_name] = r
+
+    schedule_tz = user.timezone or "Europe/Kyiv"
+
+    # Sort chronologically by folder name
+    sorted_items = sorted(items, key=lambda x: x.get("folder_name", ""))
+
+    parsed_entries: List[Dict[str, Any]] = []
+    slot_groups: Dict[Tuple[str, int], List[int]] = {}
+
+    for idx, item in enumerate(sorted_items):
+        folder_name = item.get("folder_name", "").strip()
+        mp4_filename = item.get("mp4_filename", "")
+        size_bytes = int(item.get("size_bytes", 0) or 0)
+        local_marker_vid = (item.get("marker_video_id") or "").strip()
+
+        rec_dt = parse_zoom_folder_datetime(folder_name, recording_timezone)
+        sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
+        matched_slot = match_datetime_to_slot(rec_dt, slots, schedule_tz) if rec_dt else None
+
+        if matched_slot and sched_dt:
+            key = (sched_dt.strftime("%Y-%m-%d"), matched_slot.id)
+            slot_groups.setdefault(key, []).append(idx)
+
+        parsed_entries.append(
+            {
+                "folder_name": folder_name,
+                "mp4_filename": mp4_filename,
+                "size_bytes": size_bytes,
+                "local_marker_vid": local_marker_vid,
+                "rec_dt": rec_dt,
+                "sched_dt": sched_dt,
+                "slot": matched_slot,
+            }
+        )
+
+    part_suffix_by_idx: Dict[int, str] = {}
+    for _, group_indices in slot_groups.items():
+        if len(group_indices) > 1:
+            for p_num, entry_idx in enumerate(group_indices, start=1):
+                part_suffix_by_idx[entry_idx] = f" Ч{p_num}"
+        elif len(group_indices) == 1:
+            part_suffix_by_idx[group_indices[0]] = ""
+
+    results: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(parsed_entries):
+        rec_dt: Optional[datetime] = entry["rec_dt"]
+        sched_dt: Optional[datetime] = entry["sched_dt"]
+        slot: Optional[ScheduleSlot] = entry["slot"]
+        part_suffix = part_suffix_by_idx.get(idx, "")
+        folder_name = entry["folder_name"]
+
+        prev = existing_by_folder.get(folder_name)
+        marker_vid = entry["local_marker_vid"]
+
+        already_yt_url: Optional[str] = None
+        if marker_vid:
+            already_yt_url = f"https://youtu.be/{marker_vid}"
+        elif prev and prev.youtube_status in ("uploaded", "already_uploaded") and prev.youtube_url:
+            already_yt_url = prev.youtube_url
+
+        display_dt = sched_dt or rec_dt
+        date_display = display_dt.strftime("%d.%m.%Y %H:%M") if display_dt else "Невідома дата"
+        youtube_date_part = display_dt.strftime("%d.%m.%Y") if display_dt else ""
+
+        course_name = slot.course_name if slot else (prev.course_name if prev else "")
+        lms_course_id = slot.lms_course_id if slot else (prev.lms_course_id if prev else "")
+        thumbnail_id = slot.thumbnail_id if slot else (prev.thumbnail_id if prev else None)
+        youtube_title = f"{course_name}/{youtube_date_part}{part_suffix}" if course_name and youtube_date_part else ""
+
+        if not entry["mp4_filename"]:
+            status = "no_video"
+        elif already_yt_url:
+            status = "already_uploaded"
+        elif slot:
+            status = "ready"
+        else:
+            status = "unmatched"
+
+        results.append(
+            {
+                "folder_name": folder_name,
+                "mp4_filename": entry["mp4_filename"],
+                "size_bytes": entry["size_bytes"],
+                "recording_dt_iso": rec_dt.isoformat() if rec_dt else "",
+                "lesson_date_str": date_display,
+                "matched_slot_id": slot.id if slot else None,
+                "course_name": course_name,
+                "part_suffix": part_suffix,
+                "youtube_title": youtube_title,
+                "lms_course_id": lms_course_id,
+                "thumbnail_id": thumbnail_id,
+                "status": status,
+                "already_youtube_url": already_yt_url,
+                "lms_status": prev.lms_status if prev else None,
+                "record_id": prev.id if prev else None,
+            }
+        )
+
+    return results
+
+
+def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], replace_existing: bool = False) -> int:
+    if replace_existing:
+        db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
+        db.flush()
+
+    thumbs = db.query(Thumbnail).filter(Thumbnail.user_id == user.id).all()
+    thumb_by_name = {t.name.lower(): t for t in thumbs}
+    thumb_by_stem = {Path(t.name).stem.lower(): t for t in thumbs}
+
+    count = 0
+    for day, day_map in raw_schedule.items():
+        if day not in DAYS_ORDER or not isinstance(day_map, dict):
+            continue
+        for time_str, val in day_map.items():
+            if not re.match(r"^\d{1,2}:\d{2}$", str(time_str).strip()):
+                continue
+            parts = str(time_str).strip().split(":")
+            norm_time = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+
+            if isinstance(val, str):
+                c_name = val.strip()
+                lms_id = ""
+                duration = 50
+                color = "#3b82f6"
+                t_hint = ""
+            elif isinstance(val, dict):
+                c_name = str(val.get("name", "")).strip()
+                lms_id = str(val.get("lms_course_id", "") or "").strip()
+                duration = int(val.get("duration", 50) or 50)
+                color = str(val.get("color") or "#3b82f6")
+                t_hint = os.path.basename(str(val.get("thumbnail") or "").strip())
+            else:
+                continue
+
+            if not c_name:
+                continue
+
+            matched_thumb = None
+            if t_hint:
+                matched_thumb = thumb_by_name.get(t_hint.lower()) or thumb_by_stem.get(Path(t_hint).stem.lower())
+
+            existing = (
+                db.query(ScheduleSlot)
+                .filter(
+                    ScheduleSlot.user_id == user.id,
+                    ScheduleSlot.day_of_week == day,
+                    ScheduleSlot.start_time == norm_time,
+                )
+                .first()
+            )
+            if existing:
+                existing.course_name = c_name
+                existing.lms_course_id = lms_id
+                existing.duration_minutes = duration
+                existing.color = color
+                existing.thumbnail_name_hint = t_hint
+                existing.thumbnail_id = matched_thumb.id if matched_thumb else existing.thumbnail_id
+            else:
+                db.add(
+                    ScheduleSlot(
+                        user_id=user.id,
+                        day_of_week=day,
+                        start_time=norm_time,
+                        duration_minutes=duration,
+                        course_name=c_name,
+                        lms_course_id=lms_id,
+                        thumbnail_id=matched_thumb.id if matched_thumb else None,
+                        thumbnail_name_hint=t_hint,
+                        color=color,
+                    )
+                )
+            count += 1
+
+    db.commit()
+    return count
+
+
+def export_schedule_json(db: Session, user: User) -> Dict[str, Any]:
+    slots = (
+        db.query(ScheduleSlot)
+        .filter(ScheduleSlot.user_id == user.id)
+        .order_by(ScheduleSlot.start_time.asc())
+        .all()
+    )
+    out: Dict[str, Any] = {}
+    for s in slots:
+        day_dict = out.setdefault(s.day_of_week, {})
+        thumb_name = s.thumbnail.name if s.thumbnail else (s.thumbnail_name_hint or "")
+        day_dict[s.start_time] = {
+            "name": s.course_name,
+            "thumbnail": thumb_name,
+            "lms_course_id": s.lms_course_id,
+            "duration": s.duration_minutes,
+            "color": s.color,
+        }
+    return out

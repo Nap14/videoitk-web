@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models.entities import ScheduleSlot, Thumbnail, User
+from app.services.schedule_matcher import DAYS_ORDER, export_schedule_json, import_schedule_json
+
+router = APIRouter(prefix="/api/schedule", tags=["schedule"])
+
+
+class SlotPayload(BaseModel):
+    day_of_week: str
+    start_time: str
+    duration_minutes: int = Field(default=50, ge=10, le=360)
+    course_name: str = Field(..., min_length=1, max_length=255)
+    lms_course_id: str = Field(default="", max_length=64)
+    thumbnail_id: Optional[int] = None
+    color: str = Field(default="#3b82f6", max_length=32)
+
+
+def _normalize_day_time(day: str, start_time: str) -> tuple[str, str]:
+    if day not in DAYS_ORDER:
+        raise HTTPException(status_code=400, detail="Невірний день тижня")
+    if not re.match(r"^\d{1,2}:\d{2}$", start_time.strip()):
+        raise HTTPException(status_code=400, detail="Час має бути у форматі ГГ:ХХ")
+    h, m = map(int, start_time.strip().split(":"))
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise HTTPException(status_code=400, detail="Некоректний час")
+    return day, f"{h:02d}:{m:02d}"
+
+
+def serialize_slot(s: ScheduleSlot) -> Dict[str, Any]:
+    return {
+        "id": s.id,
+        "day_of_week": s.day_of_week,
+        "start_time": s.start_time,
+        "duration_minutes": s.duration_minutes,
+        "course_name": s.course_name,
+        "lms_course_id": s.lms_course_id,
+        "thumbnail_id": s.thumbnail_id,
+        "thumbnail_name": s.thumbnail.name if s.thumbnail else (s.thumbnail_name_hint or None),
+        "color": s.color,
+    }
+
+
+@router.get("")
+def list_schedule(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    slots = (
+        db.query(ScheduleSlot)
+        .filter(ScheduleSlot.user_id == user.id)
+        .order_by(ScheduleSlot.start_time.asc())
+        .all()
+    )
+    # Distinct courses list for quick manual course override dropdown on Upload page
+    seen_courses: Dict[str, Dict[str, Any]] = {}
+    for s in slots:
+        if s.course_name not in seen_courses:
+            seen_courses[s.course_name] = {
+                "course_name": s.course_name,
+                "lms_course_id": s.lms_course_id,
+                "thumbnail_id": s.thumbnail_id,
+                "color": s.color,
+            }
+    return {
+        "timezone": user.timezone,
+        "slots": [serialize_slot(s) for s in slots],
+        "courses": list(seen_courses.values()),
+    }
+
+
+@router.post("")
+def upsert_slot(
+    payload: SlotPayload,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
+
+    thumb_id = payload.thumbnail_id
+    thumb_hint = ""
+    if thumb_id is not None:
+        thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user.id).first()
+        if not thumb:
+            thumb_id = None
+        else:
+            thumb_hint = thumb.name
+
+    existing = (
+        db.query(ScheduleSlot)
+        .filter(
+            ScheduleSlot.user_id == user.id,
+            ScheduleSlot.day_of_week == day,
+            ScheduleSlot.start_time == norm_time,
+        )
+        .first()
+    )
+    if existing:
+        existing.course_name = payload.course_name.strip()
+        existing.lms_course_id = payload.lms_course_id.strip()
+        existing.duration_minutes = payload.duration_minutes
+        existing.thumbnail_id = thumb_id
+        existing.thumbnail_name_hint = thumb_hint
+        existing.color = payload.color
+        slot = existing
+    else:
+        slot = ScheduleSlot(
+            user_id=user.id,
+            day_of_week=day,
+            start_time=norm_time,
+            duration_minutes=payload.duration_minutes,
+            course_name=payload.course_name.strip(),
+            lms_course_id=payload.lms_course_id.strip(),
+            thumbnail_id=thumb_id,
+            thumbnail_name_hint=thumb_hint,
+            color=payload.color,
+        )
+        db.add(slot)
+
+    db.commit()
+    db.refresh(slot)
+    return {"slot": serialize_slot(slot)}
+
+
+@router.put("/{slot_id}")
+def update_slot(
+    slot_id: int,
+    payload: SlotPayload,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    slot = db.query(ScheduleSlot).filter(ScheduleSlot.id == slot_id, ScheduleSlot.user_id == user.id).first()
+    if not slot:
+        raise HTTPException(status_code=404, detail="Урок у розкладі не знайдено")
+
+    day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
+
+    # Check collision if moved to another slot
+    if day != slot.day_of_week or norm_time != slot.start_time:
+        conflict = (
+            db.query(ScheduleSlot)
+            .filter(
+                ScheduleSlot.user_id == user.id,
+                ScheduleSlot.day_of_week == day,
+                ScheduleSlot.start_time == norm_time,
+                ScheduleSlot.id != slot.id,
+            )
+            .first()
+        )
+        if conflict:
+            db.delete(conflict)
+            db.flush()
+
+    thumb_id = payload.thumbnail_id
+    thumb_hint = slot.thumbnail_name_hint
+    if thumb_id is not None:
+        thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user.id).first()
+        if thumb:
+            thumb_hint = thumb.name
+        else:
+            thumb_id = None
+    else:
+        thumb_hint = ""
+
+    slot.day_of_week = day
+    slot.start_time = norm_time
+    slot.duration_minutes = payload.duration_minutes
+    slot.course_name = payload.course_name.strip()
+    slot.lms_course_id = payload.lms_course_id.strip()
+    slot.thumbnail_id = thumb_id
+    slot.thumbnail_name_hint = thumb_hint
+    slot.color = payload.color
+
+    db.commit()
+    db.refresh(slot)
+    return {"slot": serialize_slot(slot)}
+
+
+@router.delete("/{slot_id}")
+def delete_slot(
+    slot_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    slot = db.query(ScheduleSlot).filter(ScheduleSlot.id == slot_id, ScheduleSlot.user_id == user.id).first()
+    if not slot:
+        raise HTTPException(status_code=404, detail="Урок не знайдено")
+    db.delete(slot)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/import")
+async def import_schedule_endpoint(
+    file: UploadFile = File(...),
+    replace: bool = Query(default=False),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        raw = json.loads((await file.read()).decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Файл не є валідним JSON")
+
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="Очікується словник розкладу по днях тижня")
+
+    imported_count = import_schedule_json(db, user, raw, replace_existing=replace)
+    return {"imported": imported_count}
+
+
+@router.get("/export")
+def export_schedule_endpoint(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return export_schedule_json(db, user)
