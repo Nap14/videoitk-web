@@ -10,6 +10,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -243,11 +244,14 @@ def apply_post_upload_actions(
     if thumbnail_id:
         thumb = (
             db.query(Thumbnail)
-            .filter(Thumbnail.id == thumbnail_id, Thumbnail.user_id == user.id)
+            .filter(
+                Thumbnail.id == thumbnail_id,
+                or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)),
+            )
             .first()
         )
         if thumb:
-            t_path = get_thumbnail_file_path(user.id, thumb)
+            t_path = get_thumbnail_file_path(thumb.user_id, thumb)
             if t_path.exists():
                 try:
                     yt.thumbnails().set(

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, is_admin, require_admin
 from app.models.entities import User
 from app.services.youtube_service import (
     _shared_secret_path,
@@ -36,8 +36,8 @@ def youtube_status(
 @router.post("/client-secret")
 async def upload_client_secret(
     file: UploadFile = File(...),
-    shared: bool = Query(default=False),
-    user: User = Depends(get_current_user),
+    shared: bool = Query(default=True),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     raw_str = (await file.read()).decode("utf-8", errors="replace")
@@ -68,6 +68,8 @@ async def upload_existing_token_file(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Allows importing an existing token.json (personal or shared school channel) in 1 click."""
+    if shared and not is_admin(user):
+        raise HTTPException(status_code=403, detail="Лише адміністратор може оновлювати спільний канал школи")
     raw_str = (await file.read()).decode("utf-8", errors="replace")
     try:
         parsed = json.loads(raw_str)
@@ -141,7 +143,7 @@ def youtube_oauth_callback(
 
 @router.post("/share-current")
 def share_current_youtube_to_school(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Promotes the current user's YouTube credentials to the shared school channel."""

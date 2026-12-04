@@ -539,6 +539,7 @@ const LessonModal: React.FC<{
                       className="h-14 w-full rounded object-cover"
                     />
                     <div className="mt-1 truncate text-[11px] font-medium text-slate-200">
+                      {t.is_shared ? '🌐 ' : ''}
                       {t.name}
                     </div>
                   </button>

@@ -9,9 +9,20 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_access_token, get_current_user, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    is_admin,
+    verify_password,
+)
 from app.models.entities import User
-from app.services.lms_service import clean_lms_token, inspect_lms_token
+from app.services.lms_service import (
+    clean_lms_token,
+    get_effective_school_id,
+    get_school_settings,
+    inspect_lms_token,
+)
 from app.services.schedule_matcher import safe_zoneinfo
 from app.services.youtube_service import inspect_youtube_status
 
@@ -38,14 +49,16 @@ class UpdateProfileRequest(BaseModel):
 
 
 def serialize_user(db: Session, user: User) -> Dict[str, Any]:
+    effective_school_id = get_effective_school_id(db, user)
     return {
         "id": user.id,
         "email": user.email,
         "name": user.name,
         "role": user.role,
+        "is_admin": is_admin(user),
         "timezone": user.timezone,
-        "lms_school_id": user.lms_school_id,
-        "lms_health": inspect_lms_token(user, verify_online=False),
+        "lms_school_id": effective_school_id,
+        "lms_health": inspect_lms_token(user, verify_online=False, db=db),
         "youtube": inspect_youtube_status(db, user),
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
@@ -108,7 +121,16 @@ def update_profile(
         tz_obj = safe_zoneinfo(req.timezone.strip(), user.timezone)
         user.timezone = getattr(tz_obj, "key", user.timezone)
     if req.lms_school_id is not None:
-        user.lms_school_id = req.lms_school_id.strip()
+        new_sid = req.lms_school_id.strip()
+        if new_sid != get_effective_school_id(db, user):
+            if not is_admin(user):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Змінювати LMS School ID школи може лише адміністратор",
+                )
+            ss = get_school_settings(db)
+            ss.lms_school_id = new_sid
+            ss.updated_by_user_id = user.id
     if req.lms_token is not None:
         user.lms_token = clean_lms_token(req.lms_token)
         user.lms_token_updated_at = datetime.now(timezone.utc)

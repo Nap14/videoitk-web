@@ -57,3 +57,16 @@ def get_current_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Користувача не знайдено")
     return user
+
+
+def is_admin(user: User) -> bool:
+    return user.role in ("admin", "superadmin")
+
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if not is_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ця дія доступна лише адміністратору або суперадміну",
+        )
+    return user

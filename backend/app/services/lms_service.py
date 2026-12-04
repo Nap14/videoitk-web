@@ -8,10 +8,31 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
-from app.models.entities import User
+from app.core.config import settings
+from app.models.entities import SchoolSettings, User
 
 YELLOW_WARNING_SECONDS = 2 * 3600  # Warn yellow when <= 2 hours left on token
+
+
+def get_school_settings(db: Session) -> SchoolSettings:
+    row = db.query(SchoolSettings).filter(SchoolSettings.id == 1).first()
+    if not row:
+        row = SchoolSettings(id=1, lms_school_id=settings.DEFAULT_SCHOOL_ID)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def get_effective_school_id(db: Session, user: Optional[User] = None) -> str:
+    ss = get_school_settings(db)
+    if ss.lms_school_id:
+        return ss.lms_school_id.strip()
+    if user and user.lms_school_id:
+        return user.lms_school_id.strip()
+    return settings.DEFAULT_SCHOOL_ID.strip()
 
 
 def clean_lms_token(raw_token: str) -> str:
@@ -49,9 +70,9 @@ def format_duration_uk(seconds: int) -> str:
     return f"{mins} хв"
 
 
-def inspect_lms_token(user: User, verify_online: bool = False) -> Dict[str, Any]:
+def inspect_lms_token(user: User, verify_online: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
     token = clean_lms_token(user.lms_token or "")
-    school_id = (user.lms_school_id or "").strip()
+    school_id = get_effective_school_id(db, user) if db is not None else (user.lms_school_id or "").strip()
 
     if not token:
         return {

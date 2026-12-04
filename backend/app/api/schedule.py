@@ -6,12 +6,18 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import ScheduleSlot, Thumbnail, User
-from app.services.schedule_matcher import DAYS_ORDER, export_schedule_json, import_schedule_json
+from app.services.schedule_matcher import (
+    DAYS_ORDER,
+    convert_weekly_slot_tz,
+    export_schedule_json,
+    import_schedule_json,
+)
 
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 
@@ -37,11 +43,12 @@ def _normalize_day_time(day: str, start_time: str) -> tuple[str, str]:
     return day, f"{h:02d}:{m:02d}"
 
 
-def serialize_slot(s: ScheduleSlot) -> Dict[str, Any]:
+def serialize_slot(s: ScheduleSlot, target_tz: str = "Europe/Kyiv") -> Dict[str, Any]:
+    local_day, local_time = convert_weekly_slot_tz(s.day_of_week, s.start_time, "UTC", target_tz)
     return {
         "id": s.id,
-        "day_of_week": s.day_of_week,
-        "start_time": s.start_time,
+        "day_of_week": local_day,
+        "start_time": local_time,
         "duration_minutes": s.duration_minutes,
         "course_name": s.course_name,
         "lms_course_id": s.lms_course_id,
@@ -62,6 +69,7 @@ def list_schedule(
         .order_by(ScheduleSlot.start_time.asc())
         .all()
     )
+    teacher_tz = user.timezone or "Europe/Kyiv"
     # Distinct courses list for quick manual course override dropdown on Upload page
     seen_courses: Dict[str, Dict[str, Any]] = {}
     for s in slots:
@@ -73,8 +81,8 @@ def list_schedule(
                 "color": s.color,
             }
     return {
-        "timezone": user.timezone,
-        "slots": [serialize_slot(s) for s in slots],
+        "timezone": teacher_tz,
+        "slots": [serialize_slot(s, teacher_tz) for s in slots],
         "courses": list(seen_courses.values()),
     }
 
@@ -86,11 +94,20 @@ def upsert_slot(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
+    teacher_tz = user.timezone or "Europe/Kyiv"
+    utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
 
     thumb_id = payload.thumbnail_id
     thumb_hint = ""
     if thumb_id is not None:
-        thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user.id).first()
+        thumb = (
+            db.query(Thumbnail)
+            .filter(
+                Thumbnail.id == thumb_id,
+                or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)),
+            )
+            .first()
+        )
         if not thumb:
             thumb_id = None
         else:
@@ -100,8 +117,8 @@ def upsert_slot(
         db.query(ScheduleSlot)
         .filter(
             ScheduleSlot.user_id == user.id,
-            ScheduleSlot.day_of_week == day,
-            ScheduleSlot.start_time == norm_time,
+            ScheduleSlot.day_of_week == utc_day,
+            ScheduleSlot.start_time == utc_time,
         )
         .first()
     )
@@ -116,8 +133,8 @@ def upsert_slot(
     else:
         slot = ScheduleSlot(
             user_id=user.id,
-            day_of_week=day,
-            start_time=norm_time,
+            day_of_week=utc_day,
+            start_time=utc_time,
             duration_minutes=payload.duration_minutes,
             course_name=payload.course_name.strip(),
             lms_course_id=payload.lms_course_id.strip(),
@@ -129,7 +146,7 @@ def upsert_slot(
 
     db.commit()
     db.refresh(slot)
-    return {"slot": serialize_slot(slot)}
+    return {"slot": serialize_slot(slot, teacher_tz)}
 
 
 @router.put("/{slot_id}")
@@ -144,15 +161,17 @@ def update_slot(
         raise HTTPException(status_code=404, detail="Урок у розкладі не знайдено")
 
     day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
+    teacher_tz = user.timezone or "Europe/Kyiv"
+    utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
 
     # Check collision if moved to another slot
-    if day != slot.day_of_week or norm_time != slot.start_time:
+    if utc_day != slot.day_of_week or utc_time != slot.start_time:
         conflict = (
             db.query(ScheduleSlot)
             .filter(
                 ScheduleSlot.user_id == user.id,
-                ScheduleSlot.day_of_week == day,
-                ScheduleSlot.start_time == norm_time,
+                ScheduleSlot.day_of_week == utc_day,
+                ScheduleSlot.start_time == utc_time,
                 ScheduleSlot.id != slot.id,
             )
             .first()
@@ -164,7 +183,14 @@ def update_slot(
     thumb_id = payload.thumbnail_id
     thumb_hint = slot.thumbnail_name_hint
     if thumb_id is not None:
-        thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user.id).first()
+        thumb = (
+            db.query(Thumbnail)
+            .filter(
+                Thumbnail.id == thumb_id,
+                or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)),
+            )
+            .first()
+        )
         if thumb:
             thumb_hint = thumb.name
         else:
@@ -172,8 +198,8 @@ def update_slot(
     else:
         thumb_hint = ""
 
-    slot.day_of_week = day
-    slot.start_time = norm_time
+    slot.day_of_week = utc_day
+    slot.start_time = utc_time
     slot.duration_minutes = payload.duration_minutes
     slot.course_name = payload.course_name.strip()
     slot.lms_course_id = payload.lms_course_id.strip()
@@ -183,7 +209,7 @@ def update_slot(
 
     db.commit()
     db.refresh(slot)
-    return {"slot": serialize_slot(slot)}
+    return {"slot": serialize_slot(slot, teacher_tz)}
 
 
 @router.delete("/{slot_id}")

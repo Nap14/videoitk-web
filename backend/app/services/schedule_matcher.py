@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
@@ -19,6 +20,34 @@ def safe_zoneinfo(tz_name: str, fallback: str = "Europe/Kyiv") -> ZoneInfo:
         return ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, Exception):
         return ZoneInfo(fallback)
+
+
+def convert_weekly_slot_tz(
+    day_of_week: str,
+    hhmm: str,
+    from_tz_name: str,
+    to_tz_name: str,
+) -> Tuple[str, str]:
+    """
+    Convert a recurring weekly (day_of_week, HH:MM) from `from_tz_name` to `to_tz_name`
+    using the current week as reference so DST offset is accurate.
+    """
+    if day_of_week not in DAYS_ORDER:
+        return day_of_week, hhmm
+    try:
+        h, m = map(int, hhmm.split(":"))
+    except Exception:
+        return day_of_week, hhmm
+
+    from_tz = safe_zoneinfo(from_tz_name)
+    to_tz = safe_zoneinfo(to_tz_name)
+
+    now_in_from = datetime.now(from_tz)
+    monday = (now_in_from - timedelta(days=now_in_from.weekday())).date()
+    target_date = monday + timedelta(days=DAYS_ORDER.index(day_of_week))
+    dt_from = datetime(target_date.year, target_date.month, target_date.day, h, m, tzinfo=from_tz)
+    dt_to = dt_from.astimezone(to_tz)
+    return dt_to.strftime("%A"), dt_to.strftime("%H:%M")
 
 
 def parse_zoom_folder_datetime(folder_name: str, tz_name: str) -> Optional[datetime]:
@@ -41,9 +70,9 @@ def parse_zoom_folder_datetime(folder_name: str, tz_name: str) -> Optional[datet
 def match_datetime_to_slot(
     rec_dt: datetime,
     slots: List[ScheduleSlot],
-    schedule_tz_name: str,
+    slot_tz_name: str = "UTC",
 ) -> Optional[ScheduleSlot]:
-    sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz_name))
+    sched_dt = rec_dt.astimezone(safe_zoneinfo(slot_tz_name))
     day_name = sched_dt.strftime("%A")
     v_min = sched_dt.hour * 60 + sched_dt.minute
 
@@ -112,7 +141,7 @@ def preview_scanned_folders(
 
         rec_dt = parse_zoom_folder_datetime(folder_name, recording_timezone)
         sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
-        matched_slot = match_datetime_to_slot(rec_dt, slots, schedule_tz) if rec_dt else None
+        matched_slot = match_datetime_to_slot(rec_dt, slots, "UTC") if rec_dt else None
 
         if matched_slot and sched_dt:
             key = (sched_dt.strftime("%Y-%m-%d"), matched_slot.id)
@@ -201,10 +230,15 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
         db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
         db.flush()
 
-    thumbs = db.query(Thumbnail).filter(Thumbnail.user_id == user.id).all()
+    thumbs = (
+        db.query(Thumbnail)
+        .filter(or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)))
+        .all()
+    )
     thumb_by_name = {t.name.lower(): t for t in thumbs}
     thumb_by_stem = {Path(t.name).stem.lower(): t for t in thumbs}
 
+    teacher_tz = user.timezone or "Europe/Kyiv"
     count = 0
     for day, day_map in raw_schedule.items():
         if day not in DAYS_ORDER or not isinstance(day_map, dict):
@@ -214,6 +248,9 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
                 continue
             parts = str(time_str).strip().split(":")
             norm_time = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+
+            # Store slot in UTC in DB
+            utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
 
             if isinstance(val, str):
                 c_name = val.strip()
@@ -241,8 +278,8 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
                 db.query(ScheduleSlot)
                 .filter(
                     ScheduleSlot.user_id == user.id,
-                    ScheduleSlot.day_of_week == day,
-                    ScheduleSlot.start_time == norm_time,
+                    ScheduleSlot.day_of_week == utc_day,
+                    ScheduleSlot.start_time == utc_time,
                 )
                 .first()
             )
@@ -257,8 +294,8 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
                 db.add(
                     ScheduleSlot(
                         user_id=user.id,
-                        day_of_week=day,
-                        start_time=norm_time,
+                        day_of_week=utc_day,
+                        start_time=utc_time,
                         duration_minutes=duration,
                         course_name=c_name,
                         lms_course_id=lms_id,
@@ -280,11 +317,13 @@ def export_schedule_json(db: Session, user: User) -> Dict[str, Any]:
         .order_by(ScheduleSlot.start_time.asc())
         .all()
     )
+    teacher_tz = user.timezone or "Europe/Kyiv"
     out: Dict[str, Any] = {}
     for s in slots:
-        day_dict = out.setdefault(s.day_of_week, {})
+        local_day, local_time = convert_weekly_slot_tz(s.day_of_week, s.start_time, "UTC", teacher_tz)
+        day_dict = out.setdefault(local_day, {})
         thumb_name = s.thumbnail.name if s.thumbnail else (s.thumbnail_name_hint or "")
-        day_dict[s.start_time] = {
+        day_dict[local_time] = {
             "name": s.course_name,
             "thumbnail": thumb_name,
             "lms_course_id": s.lms_course_id,

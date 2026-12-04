@@ -10,9 +10,15 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, is_admin
 from app.models.entities import ScheduleSlot, UploadRecord, User
-from app.services.lms_service import SendPulseLmsClient, clean_lms_token, inspect_lms_token
+from app.services.lms_service import (
+    SendPulseLmsClient,
+    clean_lms_token,
+    get_effective_school_id,
+    get_school_settings,
+    inspect_lms_token,
+)
 from app.services.schedule_matcher import match_datetime_to_slot, safe_zoneinfo
 
 router = APIRouter(prefix="/api/lms", tags=["lms"])
@@ -42,14 +48,14 @@ def get_lms_status(
     if verify and user.lms_token:
         sample_cid = _get_sample_course_id(db, user.id)
         client = SendPulseLmsClient(user.lms_token)
-        ok, err = client.ping_token(user.lms_school_id, sample_cid)
+        ok, err = client.ping_token(get_effective_school_id(db, user), sample_cid)
         user.lms_last_api_ok = ok
         user.lms_last_checked_at = datetime.now(timezone.utc)
         user.lms_last_error = err
         db.commit()
         db.refresh(user)
 
-    return inspect_lms_token(user, verify_online=False)
+    return inspect_lms_token(user, verify_online=False, db=db)
 
 
 @router.put("/token")
@@ -60,7 +66,17 @@ def update_lms_token(
 ) -> Dict[str, Any]:
     user.lms_token = clean_lms_token(req.lms_token)
     if req.lms_school_id is not None:
-        user.lms_school_id = req.lms_school_id.strip()
+        new_sid = req.lms_school_id.strip()
+        if new_sid != get_effective_school_id(db, user):
+            if not is_admin(user):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Змінювати LMS School ID школи може лише адміністратор",
+                )
+            ss = get_school_settings(db)
+            ss.lms_school_id = new_sid
+            ss.updated_by_user_id = user.id
+
     user.lms_token_updated_at = datetime.now(timezone.utc)
     user.lms_last_api_ok = None
     user.lms_last_error = ""
@@ -68,14 +84,14 @@ def update_lms_token(
     if req.verify_online and user.lms_token:
         sample_cid = _get_sample_course_id(db, user.id)
         client = SendPulseLmsClient(user.lms_token)
-        ok, err = client.ping_token(user.lms_school_id, sample_cid)
+        ok, err = client.ping_token(get_effective_school_id(db, user), sample_cid)
         user.lms_last_api_ok = ok
         user.lms_last_checked_at = datetime.now(timezone.utc)
         user.lms_last_error = err
 
     db.commit()
     db.refresh(user)
-    return inspect_lms_token(user, verify_online=False)
+    return inspect_lms_token(user, verify_online=False, db=db)
 
 
 def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> UploadRecord:
@@ -101,7 +117,7 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
 
     client = SendPulseLmsClient(user.lms_token)
     st, lesson_name, details = client.sync_video(
-        school_id=user.lms_school_id,
+        school_id=get_effective_school_id(db, user),
         course_id=rec.lms_course_id,
         lesson_date=dt,
         video_url=rec.youtube_url,
@@ -143,7 +159,7 @@ def sync_record_endpoint(
         "lms_status": updated.lms_status,
         "lms_lesson_name": updated.lms_lesson_name,
         "lms_details": updated.lms_details,
-        "lms_health": inspect_lms_token(user, verify_online=False),
+        "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
 
 
@@ -177,7 +193,7 @@ def retry_all_pending_lms(
         "processed": len(pending),
         "synced": synced_count,
         "failed": failed_count,
-        "lms_health": inspect_lms_token(user, verify_online=False),
+        "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
 
 
@@ -209,7 +225,7 @@ async def sync_from_youtube_csv(
             results.append({"date": date_str, "course": course_label, "status": "skipped", "details": "Невірна дата"})
             continue
 
-        slot = match_datetime_to_slot(dt, slots, sched_tz)
+        slot = match_datetime_to_slot(dt, slots, "UTC")
         lms_cid = slot.lms_course_id if slot else ""
         rec = UploadRecord(
             user_id=user.id,
@@ -241,4 +257,4 @@ async def sync_from_youtube_csv(
         if rec.lms_status == "auth_error":
             break
 
-    return {"results": results, "lms_health": inspect_lms_token(user, verify_online=False)}
+    return {"results": results, "lms_health": inspect_lms_token(user, verify_online=False, db=db)}

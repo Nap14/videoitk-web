@@ -16,7 +16,9 @@ os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP_DIR) / 'test.db'}"
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from app.core.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.entities import ScheduleSlot, User  # noqa: E402
 
 client = TestClient(app)
 
@@ -51,6 +53,23 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     tok_b = r2.json()["access_token"]
     hdr_b = {"Authorization": f"Bearer {tok_b}"}
 
+    # Promote Teacher A to superadmin directly in DB (simulating post-deploy DB setup)
+    with SessionLocal() as db:
+        u_a = db.query(User).filter(User.email == "teacher_a@itk.ua").first()
+        assert u_a is not None and u_a.role == "teacher"
+        u_a.role = "superadmin"
+        db.commit()
+
+    # Teacher B (role=teacher) CANNOT change global School ID or upload client_secret.json
+    forbidden_sid = client.patch("/api/auth/profile", headers=hdr_b, json={"lms_school_id": "888"})
+    assert forbidden_sid.status_code == 403
+    forbidden_secret = client.post(
+        "/api/youtube/client-secret",
+        headers=hdr_b,
+        files={"file": ("client_secret.json", b'{"web":{"client_id":"x"}}', "application/json")},
+    )
+    assert forbidden_secret.status_code == 403
+
     # 2. Test LMS token status transitions: Red -> Yellow (<=2h) -> Green (>2h + school_id)
     expired_jwt = _make_fake_jwt(-300)
     res_exp = client.put(
@@ -77,9 +96,10 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     )
     assert res_grn.json()["color"] == "green"
 
-    # Teacher B still has red (isolated!)
+    # Teacher B still has red (isolated token!) but inherits global school_id = "999" set by superadmin!
     me_b = client.get("/api/auth/me", headers=hdr_b).json()["user"]
     assert me_b["lms_health"]["color"] == "red"
+    assert me_b["lms_school_id"] == "999"
 
     # 3. Import schedule.json BEFORE uploading thumbnails, then upload thumbnail and verify auto-linking!
     sched_json = {
@@ -113,13 +133,31 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert up_thumb.status_code == 200
     thumb_id = up_thumb.json()["uploaded"][0]["id"]
 
-    # Teacher B cannot see Teacher A's thumbnails or schedule!
+    # Teacher B cannot see Teacher A's private thumbnails or schedule!
     assert client.get("/api/thumbnails", headers=hdr_b).json()["thumbnails"] == []
     assert client.get("/api/schedule", headers=hdr_b).json()["slots"] == []
 
-    # Teacher A's schedule slot automatically linked GS.png!
+    # Teacher A shares GS.png -> Teacher B now sees it as shared, but cannot unshare it!
+    share_res = client.patch(
+        f"/api/thumbnails/{thumb_id}/share",
+        headers=hdr_a,
+        json={"is_shared": True},
+    )
+    assert share_res.status_code == 200 and share_res.json()["thumbnail"]["is_shared"] is True
+    thumbs_b = client.get("/api/thumbnails", headers=hdr_b).json()["thumbnails"]
+    assert len(thumbs_b) == 1 and thumbs_b[0]["is_shared"] is True and thumbs_b[0]["is_owner"] is False
+    assert client.patch(f"/api/thumbnails/{thumb_id}/share", headers=hdr_b, json={"is_shared": False}).status_code == 403
+
+    # Verify ScheduleSlot is stored in UTC in DB, while API returns Teacher A's local time (18:00)!
+    with SessionLocal() as db:
+        raw_slot = db.query(ScheduleSlot).first()
+        assert raw_slot is not None
+        assert raw_slot.start_time != "18:00"  # Stored in UTC (16:00 or 17:00 depending on DST)
+
+    # Teacher A's schedule slot automatically linked GS.png and returns 18:00 in Europe/Kyiv!
     slots_a = client.get("/api/schedule", headers=hdr_a).json()["slots"]
     assert len(slots_a) == 1
+    assert slots_a[0]["start_time"] == "18:00"
     assert slots_a[0]["thumbnail_id"] == thumb_id
 
     # 4. Test timezone-aware Zoom folder preview + Ч1 / Ч2 multi-part lesson detection!

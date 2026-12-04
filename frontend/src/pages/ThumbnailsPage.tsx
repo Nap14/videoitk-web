@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Image as ImageIcon, Sparkles, Trash2, UploadCloud } from 'lucide-react';
+import { Globe, Image as ImageIcon, Lock, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import { apiFetch, getStoredToken, thumbnailImageUrl } from '../lib/api';
 import { formatBytes } from '../lib/timezones';
 import type { ThumbnailItem } from '../lib/types';
@@ -7,6 +7,7 @@ import type { ThumbnailItem } from '../lib/types';
 export const ThumbnailsPage: React.FC = () => {
   const [items, setItems] = useState<ThumbnailItem[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadAsShared, setUploadAsShared] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [feedback, setFeedback] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -32,7 +33,7 @@ export const ThumbnailsPage: React.FC = () => {
         fd.append('files', f);
       }
       const token = getStoredToken();
-      const res = await fetch('/api/thumbnails', {
+      const res = await fetch(`/api/thumbnails?is_shared=${uploadAsShared ? 'true' : 'false'}`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
@@ -50,22 +51,50 @@ export const ThumbnailsPage: React.FC = () => {
     }
   };
 
+  const handleToggleShare = async (thumb: ThumbnailItem) => {
+    const res = await apiFetch<{ thumbnail: ThumbnailItem }>(
+      `/api/thumbnails/${thumb.id}/share`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ is_shared: !thumb.is_shared }),
+      }
+    );
+    setItems((prev) => prev.map((t) => (t.id === thumb.id ? res.thumbnail : t)));
+  };
+
   const handleDelete = async (id: number) => {
     await apiFetch(`/api/thumbnails/${id}`, { method: 'DELETE' });
     setItems((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const myThumbnails = items.filter((t) => t.is_owner);
+  const sharedFromOthers = items.filter((t) => !t.is_owner && t.is_shared);
+
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div className="flex items-center gap-2.5">
-          <ImageIcon className="h-5 w-5 text-indigo-400" />
-          <h2 className="text-xl font-bold text-white">Мої обкладинки для YouTube</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <ImageIcon className="h-5 w-5 text-indigo-400" />
+              <h2 className="text-xl font-bold text-white">Обкладинки для YouTube</h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Завантажуйте власні обкладинки або діліться ними з іншими викладачами школи. Файли понад 2 МБ
+              автоматично оптимізуються під ліміт YouTube.
+            </p>
+          </div>
+
+          <label className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={uploadAsShared}
+              onChange={(e) => setUploadAsShared(e.target.checked)}
+              className="rounded border-slate-700 bg-slate-900 text-indigo-500"
+            />
+            Одразу зробити завантажені спільними для всіх
+          </label>
         </div>
-        <p className="mt-1 text-xs text-slate-400">
-          У кожного викладача власний персональний набір зображень. Завантажте обкладинки ваших напрямків — якщо файл
-          перевищує ліміт YouTube (2 МБ), сервер автоматично оптимізує його зі збереженням якості.
-        </p>
 
         {/* Drag & Drop Upload Zone */}
         <div
@@ -117,53 +146,114 @@ export const ThumbnailsPage: React.FC = () => {
         )}
       </div>
 
-      {/* Gallery Grid */}
-      {items.length === 0 ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-          Ваша галерея поки порожня. Додайте обкладинки, щоб прикріплювати їх до занять у розкладі.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-          {items.map((t) => (
-            <div
-              key={t.id}
-              className="group overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow transition hover:border-slate-700"
-            >
-              <div className="relative aspect-video bg-slate-950">
-                <img
-                  src={thumbnailImageUrl(t.id)}
-                  alt={t.name}
-                  className="h-full w-full object-cover"
-                />
-                {t.was_compressed && (
-                  <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-emerald-950/90 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                    <Sparkles className="h-3 w-3" />
-                    Оптимізовано &lt;2МБ
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 p-3">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-white" title={t.name}>
-                    {t.name}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {t.width}×{t.height} • {formatBytes(t.size_bytes)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(t.id)}
-                  title="Видалити обкладинку"
-                  className="rounded-lg p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ))}
+      {/* My Thumbnails */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-bold text-slate-200">Мої обкладинки ({myThumbnails.length})</h3>
+        {myThumbnails.length === 0 ? (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+            У вас ще немає власних обкладинок.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+            {myThumbnails.map((t) => (
+              <ThumbnailCard
+                key={t.id}
+                thumb={t}
+                onToggleShare={() => handleToggleShare(t)}
+                onDelete={() => handleDelete(t.id)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Shared Thumbnails from Colleagues */}
+      {sharedFromOthers.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-200">
+            <Globe className="h-4 w-4 text-indigo-400" />
+            Спільні обкладинки школи ({sharedFromOthers.length})
+          </h3>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+            {sharedFromOthers.map((t) => (
+              <ThumbnailCard key={t.id} thumb={t} />
+            ))}
+          </div>
         </div>
       )}
     </div>
   );
 };
+
+const ThumbnailCard: React.FC<{
+  thumb: ThumbnailItem;
+  onToggleShare?: () => void;
+  onDelete?: () => void;
+}> = ({ thumb, onToggleShare, onDelete }) => (
+  <div className="group overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow transition hover:border-slate-700">
+    <div className="relative aspect-video bg-slate-950">
+      <img
+        src={thumbnailImageUrl(thumb.id)}
+        alt={thumb.name}
+        className="h-full w-full object-cover"
+      />
+      <div className="absolute left-2 top-2 flex flex-wrap gap-1">
+        {thumb.was_compressed && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-950/90 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+            <Sparkles className="h-3 w-3" />
+            &lt;2МБ
+          </span>
+        )}
+        {thumb.is_shared && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-indigo-950/90 border border-indigo-500/40 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
+            <Globe className="h-3 w-3" />
+            Спільна
+          </span>
+        )}
+      </div>
+    </div>
+    <div className="flex items-center justify-between gap-2 p-3">
+      <div className="min-w-0">
+        <div className="truncate text-sm font-semibold text-white" title={thumb.name}>
+          {thumb.name}
+        </div>
+        <div className="text-[11px] text-slate-400">
+          {thumb.width}×{thumb.height} • {formatBytes(thumb.size_bytes)}
+          {!thumb.is_owner && thumb.owner_name ? ` • ${thumb.owner_name}` : ''}
+        </div>
+      </div>
+      {thumb.is_owner && (
+        <div className="flex items-center gap-1">
+          {onToggleShare && (
+            <button
+              type="button"
+              onClick={onToggleShare}
+              title={
+                thumb.is_shared
+                  ? 'Спільна для всіх (натисніть, щоб зробити приватною)'
+                  : 'Приватна (натисніть, щоб поділитися з усіма)'
+              }
+              className={`rounded-lg p-1.5 transition ${
+                thumb.is_shared
+                  ? 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              }`}
+            >
+              {thumb.is_shared ? <Globe className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Видалити обкладинку"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  </div>
+);

@@ -237,7 +237,7 @@ def complete_upload_endpoint(
 
     return {
         "record": serialize_record(rec),
-        "lms_health": inspect_lms_token(user, verify_online=False),
+        "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
 
 

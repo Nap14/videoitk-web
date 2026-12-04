@@ -48,6 +48,16 @@ class User(Base):
     upload_records = relationship("UploadRecord", back_populates="user", cascade="all, delete-orphan")
 
 
+class SchoolSettings(Base):
+    """Global school-wide configuration managed only by admin / superadmin."""
+    __tablename__ = "school_settings"
+
+    id = Column(Integer, primary_key=True, default=1)
+    lms_school_id = Column(String(64), default="", nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_by_user_id = Column(Integer, nullable=True)
+
+
 class Thumbnail(Base):
     __tablename__ = "thumbnails"
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_user_thumbnail_name"),)
@@ -61,6 +71,7 @@ class Thumbnail(Base):
     width = Column(Integer, nullable=False, default=0)
     height = Column(Integer, nullable=False, default=0)
     was_compressed = Column(Boolean, nullable=False, default=False)
+    is_shared = Column(Boolean, nullable=False, default=False, index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="thumbnails")

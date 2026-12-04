@@ -229,6 +229,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <LmsTokenModal
           lmsHealth={computedLms}
           initialSchoolId={user.lms_school_id}
+          isAdmin={user.is_admin}
           onClose={() => setShowLmsModal(false)}
           onSaved={(newHealth, schoolId) => {
             onUpdateLmsHealth(newHealth, schoolId);
@@ -385,9 +386,10 @@ const TimezoneModal: React.FC<{
 const LmsTokenModal: React.FC<{
   lmsHealth: LmsHealth;
   initialSchoolId: string;
+  isAdmin: boolean;
   onClose: () => void;
   onSaved: (health: LmsHealth, schoolId: string) => void;
-}> = ({ lmsHealth, initialSchoolId, onClose, onSaved }) => {
+}> = ({ lmsHealth, initialSchoolId, isAdmin, onClose, onSaved }) => {
   const [schoolId, setSchoolId] = useState(initialSchoolId || lmsHealth.school_id || '');
   const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -503,14 +505,22 @@ const LmsTokenModal: React.FC<{
         <form onSubmit={handleSaveNewToken} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-300">
-              ID Школи в SendPulse (School ID)
+              ID Школи в SendPulse (School ID){' '}
+              {!isAdmin && (
+                <span className="text-[11px] text-slate-500">(налаштовує адміністратор)</span>
+              )}
             </label>
             <input
               type="text"
+              disabled={!isAdmin}
               value={schoolId}
               onChange={(e) => setSchoolId(e.target.value)}
-              placeholder="Наприклад: 12345"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              placeholder={isAdmin ? 'Наприклад: 12345' : 'Вкаже адміністратор'}
+              className={`w-full rounded-xl border px-3.5 py-2 text-sm placeholder-slate-500 focus:outline-none ${
+                isAdmin
+                  ? 'border-slate-700 bg-slate-950 text-white focus:border-indigo-500'
+                  : 'border-slate-800 bg-slate-950/50 text-slate-400 cursor-not-allowed'
+              }`}
             />
           </div>
 

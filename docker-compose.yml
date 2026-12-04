@@ -1,9 +1,28 @@
 services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=videoitk
+      - POSTGRES_USER=videoitk
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-videoitk-db-pass}
+    volumes:
+      - videoitk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U videoitk"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
+      - DATABASE_URL=postgresql+psycopg2://videoitk:${POSTGRES_PASSWORD:-videoitk-db-pass}@db:5432/videoitk
       - JWT_SECRET=${JWT_SECRET:-change-this-secret-in-production}
       - DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE:-Europe/Kyiv}
       - DEFAULT_SCHOOL_ID=${DEFAULT_SCHOOL_ID:-}
@@ -22,3 +41,4 @@ services:
 
 volumes:
   videoitk_data:
+  videoitk_pgdata:

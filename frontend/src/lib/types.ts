@@ -23,6 +23,7 @@ export interface UserProfile {
   email: string;
   name: string;
   role: string;
+  is_admin: boolean;
   timezone: string;
   lms_school_id: string;
   lms_health: LmsHealth;
@@ -38,6 +39,9 @@ export interface ThumbnailItem {
   width: number;
   height: number;
   was_compressed: boolean;
+  is_shared: boolean;
+  is_owner: boolean;
+  owner_name: string;
   created_at: string | null;
 }
 

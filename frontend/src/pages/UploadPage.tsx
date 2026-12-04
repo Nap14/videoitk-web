@@ -4,6 +4,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderOpen,
+  Pencil,
   Play,
   RefreshCw,
   Terminal,
@@ -35,6 +36,7 @@ interface UploadPageProps {
 
 interface EditableRow extends PreviewItem {
   selected: boolean;
+  manualCourseMode: boolean;
   progress: number;
   liveStatus: string;
   uploadError?: string;
@@ -50,7 +52,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [rows, setRows] = useState<EditableRow[]>([]);
   const [courses, setCourses] = useState<CourseOption[]>([]);
   const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
-  const [deleteLocalAfterUpload, setDeleteLocalAfterUpload] = useState(false);
+  const [deleteLocalAfterUpload, setDeleteLocalAfterUpload] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [running, setRunning] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
@@ -118,6 +120,9 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       const mapped: EditableRow[] = res.items.map((item) => ({
         ...item,
         selected: item.status === 'ready',
+        manualCourseMode:
+          Boolean(item.course_name) &&
+          !courses.some((c) => c.course_name === item.course_name),
         progress: item.status === 'already_uploaded' ? 100 : 0,
         liveStatus: '',
       }));
@@ -349,6 +354,12 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   };
 
   const hasHandles = localFolders.some((f) => Boolean(f.parentDirHandle));
+  const selectableRows = rows.filter((r) => Boolean(r.mp4_filename));
+  const allSelectableSelected =
+    selectableRows.length > 0 && selectableRows.every((r) => r.selected);
+
+  const myThumbnails = thumbnails.filter((t) => t.is_owner);
+  const sharedThumbnails = thumbnails.filter((t) => !t.is_owner && t.is_shared);
 
   return (
     <div className="space-y-6">
@@ -421,30 +432,20 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                 </button>
               )}
 
-              {supportsDirectoryPicker() ? (
-                <button
-                  type="button"
-                  disabled={running || scanning}
-                  onClick={handlePickFolderModern}
-                  className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 border border-slate-700"
-                >
-                  <FolderOpen className="h-4 w-4 text-indigo-400" />
-                  {rootFolderName ? `Папка: ${rootFolderName}` : 'Обрати папку Zoom'}
-                </button>
-              ) : null}
-
               <button
                 type="button"
                 disabled={running || scanning}
-                onClick={() => fallbackInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+                onClick={() => {
+                  if (supportsDirectoryPicker()) {
+                    void handlePickFolderModern();
+                  } else {
+                    fallbackInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 border border-slate-700"
               >
-                <FolderOpen className="h-4 w-4 text-slate-400" />
-                {supportsDirectoryPicker()
-                  ? 'Альтернативний вибір папки'
-                  : rootFolderName
-                  ? `Папка: ${rootFolderName}`
-                  : 'Обрати папку Zoom'}
+                <FolderOpen className="h-4 w-4 text-indigo-400" />
+                {rootFolderName ? `Папка: ${rootFolderName}` : 'Обрати папку Zoom'}
               </button>
 
               <input
@@ -507,8 +508,8 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                   <th className="px-4 py-3 w-10">
                     <input
                       type="checkbox"
-                      disabled={running}
-                      checked={rows.length > 0 && rows.every((r) => r.selected)}
+                      disabled={running || selectableRows.length === 0}
+                      checked={allSelectableSelected}
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setRows((prev) =>
@@ -517,11 +518,12 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                           )
                         );
                       }}
-                      className="rounded border-slate-700 bg-slate-900"
+                      title="Обрати всі / зняти виділення з усіх"
+                      className="rounded border-slate-700 bg-slate-900 cursor-pointer"
                     />
                   </th>
                   <th className="px-4 py-3">Дата / Папка Zoom</th>
-                  <th className="px-4 py-3">Курс (з розкладу або вручну)</th>
+                  <th className="px-4 py-3">Курс</th>
                   <th className="px-4 py-3">LMS ID & Обкладинка</th>
                   <th className="px-4 py-3">Статус / Прогрес</th>
                 </tr>
@@ -564,34 +566,66 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                     </td>
 
                     <td className="px-4 py-3 align-top">
-                      <div className="space-y-1.5 max-w-xs">
-                        {courses.length > 0 && (
-                          <select
-                            disabled={running}
-                            value={courses.some((c) => c.course_name === row.course_name) ? row.course_name : ''}
-                            onChange={(e) => {
-                              if (e.target.value) handleCourseOverride(idx, e.target.value);
-                            }}
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
-                          >
-                            <option value="">
-                              {row.course_name ? '— Змінити курс зі списку —' : '— Оберіть курс —'}
-                            </option>
-                            {courses.map((c) => (
-                              <option key={c.course_name} value={c.course_name}>
-                                {c.course_name}
-                              </option>
-                            ))}
-                          </select>
+                      <div className="max-w-xs">
+                        {courses.length > 0 && !row.manualCourseMode ? (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              disabled={running}
+                              value={
+                                courses.some((c) => c.course_name === row.course_name)
+                                  ? row.course_name
+                                  : ''
+                              }
+                              onChange={(e) => {
+                                if (e.target.value === '__MANUAL__') {
+                                  updateRowField(idx, 'manualCourseMode', true);
+                                } else {
+                                  handleCourseOverride(idx, e.target.value);
+                                }
+                              }}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                            >
+                              <option value="">— Оберіть курс —</option>
+                              {courses.map((c) => (
+                                <option key={c.course_name} value={c.course_name}>
+                                  {c.course_name}
+                                </option>
+                              ))}
+                              <option value="__MANUAL__">✏️ Ввести назву вручну...</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={running}
+                              onClick={() => updateRowField(idx, 'manualCourseMode', true)}
+                              title="Ввести назву курсу вручну"
+                              className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              disabled={running}
+                              value={row.course_name}
+                              onChange={(e) => handleCourseOverride(idx, e.target.value)}
+                              placeholder="Назва курсу для YouTube..."
+                              className="w-full rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-xs text-white placeholder-slate-500"
+                            />
+                            {courses.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={running}
+                                onClick={() => updateRowField(idx, 'manualCourseMode', false)}
+                                title="Обрати зі списку розкладу"
+                                className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                              >
+                                Список
+                              </button>
+                            )}
+                          </div>
                         )}
-                        <input
-                          type="text"
-                          disabled={running}
-                          value={row.course_name}
-                          onChange={(e) => handleCourseOverride(idx, e.target.value)}
-                          placeholder="Назва курсу для YouTube..."
-                          className="w-full rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs text-white placeholder-slate-500"
-                        />
                       </div>
                     </td>
 
@@ -618,11 +652,24 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                           className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-300"
                         >
                           <option value="">Без обкладинки</option>
-                          {thumbnails.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              🖼 {t.name}
-                            </option>
-                          ))}
+                          {myThumbnails.length > 0 && (
+                            <optgroup label="Мої обкладинки">
+                              {myThumbnails.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  🖼 {t.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {sharedThumbnails.length > 0 && (
+                            <optgroup label="Спільні обкладинки школи">
+                              {sharedThumbnails.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  🌐 {t.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                         </select>
                       </div>
                     </td>
@@ -634,7 +681,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                             href={row.already_youtube_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:underline"
+                            className="inline-flex items-center gap-1 font-semibold text-indigo-400 hover:underline"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Завантажено на YouTube
@@ -653,7 +700,10 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                           Не знайдено в розкладі — оберіть курс вручну
                         </span>
                       ) : (
-                        <span className="text-indigo-300 font-medium">Готово до заливки</span>
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                          Готове до завантаження
+                        </span>
                       )}
 
                       {(row.progress > 0 || row.liveStatus) && (
