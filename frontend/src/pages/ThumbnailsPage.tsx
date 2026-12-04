@@ -69,7 +69,7 @@ export const ThumbnailsPage: React.FC = () => {
   };
 
   const myThumbnails = items.filter((t) => t.is_owner);
-  const sharedFromOthers = items.filter((t) => !t.is_owner && t.is_shared);
+  const sharedThumbnails = items.filter((t) => t.is_shared);
 
   return (
     <div className="space-y-6">
@@ -152,7 +152,7 @@ export const ThumbnailsPage: React.FC = () => {
         {[
           { id: 'all', label: `Усі (${items.length})` },
           { id: 'mine', label: `Тільки мої (${myThumbnails.length})` },
-          { id: 'shared', label: `Спільні школи (${sharedFromOthers.length})` },
+          { id: 'shared', label: `Спільні школи (${sharedThumbnails.length})` },
         ].map((f) => (
           <button
             key={f.id}
@@ -170,7 +170,7 @@ export const ThumbnailsPage: React.FC = () => {
       </div>
 
       {/* My Thumbnails */}
-      {filterMode !== 'shared' && (
+      {filterMode === 'all' || filterMode === 'mine' ? (
         <div className="space-y-3">
           <h3 className="text-sm font-bold text-slate-200">Мої обкладинки ({myThumbnails.length})</h3>
           {myThumbnails.length === 0 ? (
@@ -190,20 +190,35 @@ export const ThumbnailsPage: React.FC = () => {
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
-      {/* Shared Thumbnails from Colleagues */}
-      {filterMode !== 'mine' && sharedFromOthers.length > 0 && (
+      {/* Shared Thumbnails (includes own shared + colleagues' shared) */}
+      {(filterMode === 'shared' ||
+        (filterMode === 'all' && sharedThumbnails.some((t) => !t.is_owner))) && (
         <div className="space-y-3">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-200">
             <Globe className="h-4 w-4 text-indigo-400" />
-            Спільні обкладинки школи ({sharedFromOthers.length})
+            Спільні обкладинки школи ({sharedThumbnails.length})
           </h3>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {sharedFromOthers.map((t) => (
-              <ThumbnailCard key={t.id} thumb={t} />
-            ))}
-          </div>
+          {sharedThumbnails.length === 0 ? (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+              Поки немає спільних обкладинок. Натисніть іконку глобуса 🌐 на своїй обкладинці, щоб поділитися нею з колегами.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {(filterMode === 'shared'
+                ? sharedThumbnails
+                : sharedThumbnails.filter((t) => !t.is_owner)
+              ).map((t) => (
+                <ThumbnailCard
+                  key={t.id}
+                  thumb={t}
+                  onToggleShare={t.is_owner ? () => handleToggleShare(t) : undefined}
+                  onDelete={t.is_owner ? () => handleDelete(t.id) : undefined}
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

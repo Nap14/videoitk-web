@@ -4,14 +4,19 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderOpen,
+  HelpCircle,
+  Info,
   Pencil,
   Play,
   RefreshCw,
   Terminal,
   Trash2,
+  UploadCloud,
+  XCircle,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
 import {
+  deleteLocalZoomFolder,
   type LocalZoomFolder,
   markAndOptionallyCleanupFolder,
   scanViaDirectoryPicker,
@@ -58,6 +63,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [logs, setLogs] = useState<string[]>([]);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [savedFolderNeedsPerm, setSavedFolderNeedsPerm] = useState<string | null>(null);
+  const [openTooltipFolder, setOpenTooltipFolder] = useState<string | null>(null);
 
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -233,6 +239,131 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     }
   };
 
+  const processSingleTarget = async (row: EditableRow, idx: number, localObj: LocalZoomFolder) => {
+    if (!localObj.mp4File) {
+      updateRowField(idx, 'uploadError', 'Локальний .mp4 файл недоступний');
+      return;
+    }
+
+    try {
+      updateRowField(idx, 'liveStatus', 'Ініціалізація сесії YouTube...');
+      updateRowField(idx, 'uploadError', undefined);
+      appendLog(`Підготовка до заливки: ${row.course_name}${row.part_suffix} (${row.lesson_date_str})`);
+
+      const initRes = await apiFetch<{
+        record_id: number;
+        upload_url: string;
+        youtube_title: string;
+      }>('/api/uploads/init', {
+        method: 'POST',
+        body: JSON.stringify({
+          folder_name: row.folder_name,
+          recording_dt_iso: row.recording_dt_iso,
+          lesson_date_str: row.lesson_date_str,
+          timezone_used: activeTimezone,
+          course_name: row.course_name.trim(),
+          part_suffix: row.part_suffix,
+          lms_course_id: row.lms_course_id.trim(),
+          thumbnail_id: row.thumbnail_id,
+          file_size_bytes: localObj.mp4File.size,
+          mime_type: localObj.mp4File.type || 'video/mp4',
+        }),
+      });
+
+      const videoId = await uploadVideoResumable({
+        recordId: initRes.record_id,
+        uploadUrl: initRes.upload_url,
+        file: localObj.mp4File,
+        onProgress: (pct, transportMode) => {
+          updateRowField(idx, 'progress', pct);
+          updateRowField(
+            idx,
+            'liveStatus',
+            `YouTube: ${pct}% (${transportMode === 'direct' ? 'прямий потік' : 'через сервер'})`
+          );
+        },
+      });
+
+      updateRowField(idx, 'liveStatus', 'Обкладинка, плейлист та LMS...');
+      const compRes = await apiFetch<{
+        record: UploadRecordItem;
+        lms_health: LmsHealth;
+      }>(`/api/uploads/${initRes.record_id}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          youtube_video_id: videoId,
+          sync_lms: mode === '1',
+        }),
+      });
+
+      onLmsHealthChange(compRes.lms_health);
+
+      const cleanupNote = await markAndOptionallyCleanupFolder(
+        localObj,
+        videoId,
+        deleteLocalAfterUpload
+      );
+
+      setRows((prev) =>
+        prev.map((r, i) =>
+          i === idx
+            ? {
+                ...r,
+                selected: false,
+                status: 'already_uploaded',
+                already_youtube_url: compRes.record.youtube_url,
+                lms_status: compRes.record.lms_status,
+                lms_details: compRes.record.lms_details,
+                record_id: compRes.record.id,
+                progress: 100,
+                liveStatus: '',
+              }
+            : r
+        )
+      );
+
+      appendLog(
+        `✅ Завантажено: ${compRes.record.youtube_url} | LMS: ${compRes.record.lms_status} (${compRes.record.lms_details})${
+          cleanupNote ? ` | ${cleanupNote}` : ''
+        }`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      updateRowField(idx, 'uploadError', msg);
+      updateRowField(idx, 'liveStatus', '');
+      appendLog(`❌ Помилка (${row.folder_name}): ${msg}`);
+    }
+  };
+
+  const startSingleUpload = async (idx: number) => {
+    const row = rows[idx];
+    if (!row || !row.mp4_filename || !row.course_name.trim()) return;
+    const localMap = new Map(localFolders.map((f) => [f.folderName, f]));
+    const localObj = localMap.get(row.folder_name);
+    if (!localObj) return;
+
+    setRunning(true);
+    await processSingleTarget(row, idx, localObj);
+    setRunning(false);
+  };
+
+  const handleDeleteFolder = async (folderName: string) => {
+    const localObj = localFolders.find((f) => f.folderName === folderName);
+    if (!localObj || !localObj.parentDirHandle) return;
+    if (!window.confirm(`Видалити папку «${folderName}» з диска назавжди?`)) return;
+
+    try {
+      const ok = await deleteLocalZoomFolder(localObj);
+      if (ok) {
+        setLocalFolders((prev) => prev.filter((f) => f.folderName !== folderName));
+        setRows((prev) => prev.filter((r) => r.folder_name !== folderName));
+        appendLog(`🗑 Папку видалено з диска: ${folderName}`);
+      }
+    } catch (err) {
+      appendLog(`Не вдалося видалити папку: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const startBatchUpload = async () => {
     if (mode === '3') {
       await runCsvOnlyMode();
@@ -255,98 +386,8 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
     for (const { row, idx } of targets) {
       const localObj = localMap.get(row.folder_name);
-      if (!localObj || !localObj.mp4File) {
-        updateRowField(idx, 'uploadError', 'Локальний .mp4 файл недоступний');
-        continue;
-      }
-
-      try {
-        updateRowField(idx, 'liveStatus', 'Ініціалізація сесії YouTube...');
-        updateRowField(idx, 'uploadError', undefined);
-        appendLog(`Підготовка до заливки: ${row.course_name}${row.part_suffix} (${row.lesson_date_str})`);
-
-        const initRes = await apiFetch<{
-          record_id: number;
-          upload_url: string;
-          youtube_title: string;
-        }>('/api/uploads/init', {
-          method: 'POST',
-          body: JSON.stringify({
-            folder_name: row.folder_name,
-            recording_dt_iso: row.recording_dt_iso,
-            lesson_date_str: row.lesson_date_str,
-            timezone_used: activeTimezone,
-            course_name: row.course_name.trim(),
-            part_suffix: row.part_suffix,
-            lms_course_id: row.lms_course_id.trim(),
-            thumbnail_id: row.thumbnail_id,
-            file_size_bytes: localObj.mp4File.size,
-            mime_type: localObj.mp4File.type || 'video/mp4',
-          }),
-        });
-
-        const videoId = await uploadVideoResumable({
-          recordId: initRes.record_id,
-          uploadUrl: initRes.upload_url,
-          file: localObj.mp4File,
-          onProgress: (pct, transportMode) => {
-            updateRowField(idx, 'progress', pct);
-            updateRowField(
-              idx,
-              'liveStatus',
-              `YouTube: ${pct}% (${transportMode === 'direct' ? 'прямий потік' : 'через сервер'})`
-            );
-          },
-        });
-
-        updateRowField(idx, 'liveStatus', 'Обкладинка, плейлист та LMS...');
-        const compRes = await apiFetch<{
-          record: UploadRecordItem;
-          lms_health: LmsHealth;
-        }>(`/api/uploads/${initRes.record_id}/complete`, {
-          method: 'POST',
-          body: JSON.stringify({
-            youtube_video_id: videoId,
-            sync_lms: mode === '1',
-          }),
-        });
-
-        onLmsHealthChange(compRes.lms_health);
-
-        const cleanupNote = await markAndOptionallyCleanupFolder(
-          localObj,
-          videoId,
-          deleteLocalAfterUpload
-        );
-
-        setRows((prev) =>
-          prev.map((r, i) =>
-            i === idx
-              ? {
-                  ...r,
-                  selected: false,
-                  status: 'already_uploaded',
-                  already_youtube_url: compRes.record.youtube_url,
-                  lms_status: compRes.record.lms_status,
-                  record_id: compRes.record.id,
-                  progress: 100,
-                  liveStatus: `Готово! LMS: ${compRes.record.lms_status}${
-                    cleanupNote ? ` (${cleanupNote})` : ''
-                  }`,
-                }
-              : r
-          )
-        );
-
-        appendLog(
-          `✅ Завантажено: ${compRes.record.youtube_url} | LMS: ${compRes.record.lms_status} (${compRes.record.lms_details})`
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        updateRowField(idx, 'uploadError', msg);
-        updateRowField(idx, 'liveStatus', 'Помилка');
-        appendLog(`❌ Помилка (${row.folder_name}): ${msg}`);
-      }
+      if (!localObj) continue;
+      await processSingleTarget(row, idx, localObj);
     }
 
     appendLog('Пакетну обробку завершено.');
@@ -674,55 +715,148 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                       </div>
                     </td>
 
-                    <td className="px-4 py-3 align-top min-w-[220px]">
-                      {row.already_youtube_url ? (
-                        <div className="space-y-1">
-                          <a
-                            href={row.already_youtube_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-indigo-400 hover:underline"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Завантажено на YouTube
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                          {row.lms_status && (
-                            <div className="text-[11px] text-slate-400">
-                              Статус LMS: <span className="font-semibold text-slate-200">{row.lms_status}</span>
+                    <td className="px-4 py-3 align-top min-w-[260px]">
+                      {(() => {
+                        const localObj = localFolders.find((f) => f.folderName === row.folder_name);
+                        const canDeleteFolder = Boolean(localObj?.parentDirHandle);
+                        const canUploadSingle =
+                          Boolean(row.mp4_filename && row.course_name.trim() && !row.already_youtube_url);
+                        const lmsOk = row.lms_status === 'synced';
+                        const lmsInfoText =
+                          row.lms_details || 'Детальна інформація відсутня (перевірте токен LMS або ID курсу)';
+
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                {row.uploadError ? (
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-rose-400">
+                                    <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                                    Помилка завантаження
+                                  </span>
+                                ) : row.already_youtube_url ? (
+                                  lmsOk ? (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                                        Відео успішно збережено та додано до заняття
+                                      </span>
+                                      <a
+                                        href={row.already_youtube_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title="Відкрити на YouTube"
+                                        className="inline-flex items-center gap-0.5 text-[11px] text-emerald-300/80 hover:text-emerald-200 hover:underline"
+                                      >
+                                        YouTube <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-center gap-3">
+                                      <a
+                                        href={row.already_youtube_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:underline"
+                                      >
+                                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                        YouTube
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+
+                                      <div className="relative inline-flex items-center gap-1">
+                                        <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
+                                          <XCircle className="h-4 w-4 text-rose-400" />
+                                          LMS
+                                        </span>
+                                        <button
+                                          type="button"
+                                          title={lmsInfoText}
+                                          onClick={() =>
+                                            setOpenTooltipFolder(
+                                              openTooltipFolder === row.folder_name
+                                                ? null
+                                                : row.folder_name
+                                            )
+                                          }
+                                          className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                                        >
+                                          <Info className="h-3.5 w-3.5" />
+                                        </button>
+                                        {openTooltipFolder === row.folder_name && (
+                                          <div className="absolute left-0 top-6 z-30 w-64 rounded-xl border border-rose-500/40 bg-slate-950 p-2.5 text-[11px] text-rose-200 shadow-xl">
+                                            {lmsInfoText}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                ) : !row.mp4_filename ? (
+                                  <span className="inline-flex items-center gap-1.5 text-slate-400">
+                                    <HelpCircle className="h-4 w-4 shrink-0 text-slate-500" />
+                                    {localObj?.hasZoomRawFiles
+                                      ? 'Необхідна локальна конвертація в Zoom (.zoom → .mp4)'
+                                      : 'Не знайдено відео (.mp4)'}
+                                  </span>
+                                ) : !row.course_name.trim() ? (
+                                  <span className="inline-flex items-center gap-1.5 text-slate-400">
+                                    <HelpCircle className="h-4 w-4 shrink-0 text-slate-500" />
+                                    Не знайдено інформації про курс
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-amber-400">
+                                    <UploadCloud className="h-4 w-4 shrink-0 text-amber-400" />
+                                    Готове до завантаження
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Per-row actions: single upload + delete folder */}
+                              <div className="flex shrink-0 items-center gap-1">
+                                {canUploadSingle && (
+                                  <button
+                                    type="button"
+                                    disabled={running}
+                                    onClick={() => startSingleUpload(idx)}
+                                    title="Завантажити тільки це відео"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+                                  >
+                                    <Play className="h-3 w-3" />
+                                    Завантажити
+                                  </button>
+                                )}
+                                {canDeleteFolder && (
+                                  <button
+                                    type="button"
+                                    disabled={running}
+                                    onClick={() => handleDeleteFolder(row.folder_name)}
+                                    title="Видалити папку з диска"
+                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          )}
-                        </div>
-                      ) : row.status === 'no_video' ? (
-                        <span className="text-slate-500">Пропущено (немає .mp4)</span>
-                      ) : row.status === 'unmatched' && !row.course_name ? (
-                        <span className="text-amber-400">
-                          Не знайдено в розкладі — оберіть курс вручну
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                          Готове до завантаження
-                        </span>
-                      )}
 
-                      {(row.progress > 0 || row.liveStatus) && (
-                        <div className="mt-2 space-y-1">
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                            <div
-                              className="h-full bg-indigo-500 transition-all duration-300"
-                              style={{ width: `${row.progress}%` }}
-                            />
+                            {row.liveStatus && (
+                              <div className="space-y-1">
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                                  <div
+                                    className="h-full bg-indigo-500 transition-all duration-300"
+                                    style={{ width: `${row.progress}%` }}
+                                  />
+                                </div>
+                                <div className="text-[11px] text-slate-300">{row.liveStatus}</div>
+                              </div>
+                            )}
+
+                            {row.uploadError && (
+                              <div className="text-[11px] text-rose-400">{row.uploadError}</div>
+                            )}
                           </div>
-                          {row.liveStatus && (
-                            <div className="text-[11px] text-slate-300">{row.liveStatus}</div>
-                          )}
-                        </div>
-                      )}
-
-                      {row.uploadError && (
-                        <div className="mt-1 text-[11px] text-rose-400">{row.uploadError}</div>
-                      )}
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}

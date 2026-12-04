@@ -4,6 +4,7 @@ export interface LocalZoomFolder {
   mp4Filename: string;
   sizeBytes: number;
   markerVideoId: string | null;
+  hasZoomRawFiles?: boolean;
   // Directory handle when selected via File System Access API (Chrome/Edge)
   parentDirHandle?: FileSystemDirectoryHandle;
   subDirHandle?: FileSystemDirectoryHandle;
@@ -148,6 +149,7 @@ async function inspectDirectoryHandle(
 ): Promise<LocalZoomFolder | null> {
   let bestMp4: File | null = null;
   let markerVid: string | null = null;
+  let hasZoomRawFiles = false;
 
   const subIter = (
     dirHandle as unknown as {
@@ -170,6 +172,8 @@ async function inspectDirectoryHandle(
       if (!bestMp4 || f.size > bestMp4.size) {
         bestMp4 = f;
       }
+    } else if (item.name.toLowerCase().endsWith('.zoom')) {
+      hasZoomRawFiles = true;
     }
   }
 
@@ -179,9 +183,18 @@ async function inspectDirectoryHandle(
     mp4Filename: bestMp4 ? bestMp4.name : '',
     sizeBytes: bestMp4 ? bestMp4.size : 0,
     markerVideoId: markerVid,
+    hasZoomRawFiles,
     parentDirHandle: parentHandle,
     subDirHandle: dirHandle,
   };
+}
+
+export async function deleteLocalZoomFolder(folder: LocalZoomFolder): Promise<boolean> {
+  if (!folder.parentDirHandle) {
+    return false;
+  }
+  await folder.parentDirHandle.removeEntry(folder.folderName, { recursive: true });
+  return true;
 }
 
 /**

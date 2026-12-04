@@ -80,6 +80,7 @@ export interface PreviewItem {
   status: 'ready' | 'unmatched' | 'already_uploaded' | 'no_video';
   already_youtube_url: string | null;
   lms_status: string | null;
+  lms_details: string | null;
   record_id: number | null;
 }
 

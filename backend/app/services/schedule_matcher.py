@@ -218,6 +218,7 @@ def preview_scanned_folders(
                 "status": status,
                 "already_youtube_url": already_yt_url,
                 "lms_status": prev.lms_status if prev else None,
+                "lms_details": prev.lms_details if prev else None,
                 "record_id": prev.id if prev else None,
             }
         )

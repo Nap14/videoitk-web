@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   CheckCircle2,
   Clock,
   Eye,
   EyeOff,
   Globe,
   HelpCircle,
+  History,
+  Image as ImageIcon,
   KeyRound,
   LogOut,
   RefreshCw,
+  Rocket,
+  Settings as SettingsIcon,
   Video,
   Youtube,
   X,
@@ -23,17 +28,21 @@ import {
 } from '../lib/timezones';
 import type { LmsHealth, UserProfile } from '../lib/types';
 
+export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings';
+
 interface HeaderBarProps {
   user: UserProfile;
+  activeTab: NavTabKey;
   activeTimezone: string;
   onChangeActiveTimezone: (tz: string, saveToProfile: boolean) => Promise<void>;
   onUpdateLmsHealth: (health: LmsHealth, newSchoolId?: string) => void;
-  onNavigateTab: (tab: 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings') => void;
+  onNavigateTab: (tab: NavTabKey) => void;
   onLogout: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   user,
+  activeTab,
   activeTimezone,
   onChangeActiveTimezone,
   onUpdateLmsHealth,
@@ -55,10 +64,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   const clock = useMemo(() => formatLiveClock(now, activeTimezone), [now, activeTimezone]);
 
-  // Live client-side countdown of LMS JWT token expiration!
+  // Live client-side countdown + circular progress ratio of LMS JWT token expiration
   const computedLms = useMemo(() => {
     const base = user.lms_health;
-    if (!base.expires_at) return base;
+    if (!base.expires_at) {
+      const ratio = base.color === 'red' ? 0 : base.color === 'yellow' ? 0.25 : 1;
+      return { ...base, ratio };
+    }
     const expMs = new Date(base.expires_at).getTime();
     const diffSec = Math.floor((expMs - now.getTime()) / 1000);
     if (diffSec <= 0) {
@@ -67,8 +79,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         color: 'red' as const,
         label: 'LMS: токен стух',
         message: 'Термін дії токена SendPulse щойно закінчився. Натисніть, щоб оновити.',
+        ratio: 0,
       };
     }
+    // Scale ring against 12h (43200s) typical session lifetime
+    const ratio = Math.max(0.05, Math.min(1, diffSec / (12 * 3600)));
     const hrs = Math.floor(diffSec / 3600);
     const mins = Math.floor((diffSec % 3600) / 60);
     const dur = hrs > 0 ? `${hrs} год ${mins} хв` : `${mins} хв`;
@@ -78,121 +93,168 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         color: 'yellow' as const,
         label: `LMS: ще ${dur}`,
         message: `Токен скоро закінчиться (залишилось ${dur}). Натисніть, щоб замінити.`,
+        ratio,
       };
     }
     if (base.color === 'green') {
       return {
         ...base,
         label: `LMS: активний (${dur})`,
+        ratio,
       };
     }
-    return base;
+    return { ...base, ratio };
   }, [user.lms_health, now]);
 
-  const lmsBadgeStyles = {
-    green:
-      'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300',
-    yellow:
-      'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200',
-    red: 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/50 text-rose-200',
+  const ringStrokeColor = {
+    green: '#34d399',
+    yellow: '#fbbf24',
+    red: '#f43f5e',
   }[computedLms.color];
 
-  const lmsDotStyles = {
-    green: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]',
-    yellow: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)] animate-pulse',
-    red: 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.95)] animate-pulse',
-  }[computedLms.color];
+  const ringCircumference = 2 * Math.PI * 14; // r=14 inside 34x34 SVG
+  const ringDashOffset = ringCircumference * (1 - computedLms.ratio);
+
+  const shortCity = activeTimezone.includes('/')
+    ? activeTimezone.split('/').pop()!.replace(/_/g, ' ')
+    : activeTimezone;
+
+  const navItems: { id: NavTabKey; label: string; icon: React.ReactNode }[] = [
+    { id: 'upload', label: 'Завантаження', icon: <Rocket className="h-4 w-4 shrink-0" /> },
+    { id: 'schedule', label: 'Розклад', icon: <Calendar className="h-4 w-4 shrink-0" /> },
+    { id: 'thumbnails', label: 'Обкладинки', icon: <ImageIcon className="h-4 w-4 shrink-0" /> },
+    { id: 'history', label: 'Історія', icon: <History className="h-4 w-4 shrink-0" /> },
+    { id: 'settings', label: 'Налаштування', icon: <SettingsIcon className="h-4 w-4 shrink-0" /> },
+  ];
 
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-          {/* Left: Brand + Live Date/Time/Timezone */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 pr-1">
+        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-3 py-2 sm:px-6">
+          {/* Left: Brand + Responsive Navigation Tabs */}
+          <div className="flex items-center gap-2 sm:gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('upload')}
+              className="flex items-center gap-2 pr-1 text-left"
+            >
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
                 <Video className="h-4 w-4" />
               </div>
-              <span className="text-sm font-bold tracking-tight text-white">VideoITK</span>
-            </div>
+              <span className="hidden text-sm font-bold tracking-tight text-white sm:inline">
+                VideoITK
+              </span>
+            </button>
 
+            <nav className="flex items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/70 p-1">
+              {navItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.label}
+                  onClick={() => onNavigateTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    activeTab === item.id
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                  }`}
+                >
+                  {item.icon}
+                  <span className="hidden lg:inline">{item.label}</span>
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          {/* Right: Compact Clock/TZ + YouTube icon + LMS circular progress icon + Logout */}
+          <div className="flex items-center gap-2">
+            {/* Compact Clock + Timezone */}
             <button
               type="button"
               onClick={() => setShowTzModal(true)}
-              title="Натисніть, щоб змінити часовий пояс вручну"
-              className="group flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-left text-xs transition hover:border-indigo-500/50 hover:bg-slate-900"
+              title={`${clock.dateStr} ${clock.timeStr} • ${activeTimezone} (${clock.offsetStr}) — натисніть для зміни поясу`}
+              className="group flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs transition hover:border-indigo-500/50"
             >
               <Clock className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="font-mono font-semibold text-slate-100">
-                  {clock.dateStr} • {clock.timeStr}
-                </span>
-                <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-indigo-300 group-hover:bg-indigo-500/20">
-                  {activeTimezone} ({clock.offsetStr})
-                </span>
-                {tzMismatch && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300"
-                    title={`Системний пояс браузера (${browserTz}) відрізняється від обраного (${activeTimezone})`}
-                  >
-                    <AlertTriangle className="h-3 w-3" />
-                    Перевірте пояс
-                  </span>
-                )}
-              </div>
+              <span className="font-mono font-semibold text-slate-100">
+                {clock.timeStr.slice(0, 5)}
+              </span>
+              <span className="hidden sm:inline text-[11px] text-slate-400">
+                • {shortCity}
+              </span>
+              {tzMismatch && (
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+              )}
             </button>
-          </div>
 
-          {/* Right side indicators & user */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* YouTube Status Pill */}
+            {/* Small YouTube Status Icon */}
             <button
               type="button"
               onClick={() => onNavigateTab('settings')}
               title={
                 user.youtube.connected
-                  ? `YouTube підключено: ${user.youtube.channel_title || 'Активний'}`
-                  : 'Натисніть, щоб підключити YouTube у Налаштуваннях'
+                  ? `YouTube: ${user.youtube.channel_title || 'Підключено'}`
+                  : 'YouTube не підключено — натисніть для налаштування'
               }
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition ${
                 user.youtube.connected
-                  ? 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700'
-                  : 'border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
+                  ? 'border-slate-800 bg-slate-900/90 text-red-500 hover:border-slate-700'
+                  : 'border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
               }`}
             >
-              <Youtube
-                className={`h-4 w-4 ${
-                  user.youtube.connected ? 'text-red-500' : 'text-rose-400'
+              <Youtube className="h-4 w-4" />
+              <span
+                className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 ${
+                  user.youtube.connected ? 'bg-emerald-400' : 'bg-rose-500'
                 }`}
               />
-              <span className="hidden sm:inline">
-                {user.youtube.connected
-                  ? user.youtube.channel_title || 'YouTube підключено'
-                  : 'Підключити YouTube'}
-              </span>
             </button>
 
-            {/* SendPulse LMS Green / Yellow / Red Indicator (Click -> Instant Replace Modal) */}
+            {/* Small LMS Icon with Circular Shrinking Progress Ring */}
             <button
               type="button"
               onClick={() => setShowLmsModal(true)}
-              title={`${computedLms.message} (Натисніть, щоб замінити токен)`}
-              className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${lmsBadgeStyles}`}
+              title={`${computedLms.label} — ${computedLms.message}`}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full transition hover:scale-105 cursor-pointer"
             >
-              <span className={`h-2.5 w-2.5 rounded-full ${lmsDotStyles}`} />
-              <span>{computedLms.label}</span>
+              <svg className="h-9 w-9 -rotate-90" viewBox="0 0 34 34">
+                <circle
+                  cx="17"
+                  cy="17"
+                  r="14"
+                  fill="rgba(15,23,42,0.9)"
+                  stroke="rgba(51,65,85,0.6)"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="17"
+                  cy="17"
+                  r="14"
+                  fill="none"
+                  stroke={ringStrokeColor}
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={computedLms.color === 'red' ? 0 : ringDashOffset}
+                  className="transition-all duration-700"
+                />
+              </svg>
+              <KeyRound
+                className="absolute h-3.5 w-3.5"
+                style={{ color: ringStrokeColor }}
+              />
             </button>
 
             {/* User & Logout */}
-            <div className="flex items-center gap-2 border-l border-slate-800 pl-2.5">
-              <div className="hidden text-right md:block">
+            <div className="flex items-center gap-2 border-l border-slate-800 pl-2">
+              <div className="hidden text-right xl:block">
                 <div className="text-xs font-semibold text-slate-200">{user.name}</div>
-                <div className="text-[11px] text-slate-400">{user.email}</div>
+                <div className="text-[10px] text-slate-400">{user.email}</div>
               </div>
               <button
                 type="button"
                 onClick={onLogout}
-                title="Вийти з акаунту"
+                title={`Вийти (${user.email})`}
                 className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-400 transition hover:border-slate-700 hover:text-slate-100"
               >
                 <LogOut className="h-4 w-4" />
@@ -204,7 +266,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         {/* Warning strip when LMS token is Red or Yellow */}
         {computedLms.color !== 'green' && (
           <div
-            className={`border-t px-4 py-1.5 text-center text-xs ${
+            className={`border-t px-4 py-1 text-center text-[11px] ${
               computedLms.color === 'red'
                 ? 'border-rose-500/30 bg-rose-950/50 text-rose-200'
                 : 'border-amber-500/30 bg-amber-950/40 text-amber-200'
@@ -214,9 +276,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <button
               type="button"
               onClick={() => setShowLmsModal(true)}
-              className="ml-2 underline font-semibold hover:opacity-80"
+              className="ml-1.5 underline font-semibold hover:opacity-80"
             >
-              Оновити токен зараз →
+              Оновити токен →
             </button>
           </div>
         )}
