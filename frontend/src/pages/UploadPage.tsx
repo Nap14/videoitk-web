@@ -16,6 +16,7 @@ import {
   scanViaDirectoryPicker,
   scanViaFileList,
   supportsDirectoryPicker,
+  tryRestoreSavedZoomFolder,
 } from '../lib/folderScanner';
 import { formatBytes } from '../lib/timezones';
 import type {
@@ -54,6 +55,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [running, setRunning] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [savedFolderNeedsPerm, setSavedFolderNeedsPerm] = useState<string | null>(null);
 
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -74,7 +76,19 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       } catch {
         // ignore initial fetch error
       }
+
+      // Automatically restore saved Zoom folder from IndexedDB if permission is still granted
+      const restored = await tryRestoreSavedZoomFolder(false);
+      if (restored.status === 'restored' && restored.folders) {
+        setRootFolderName(restored.rootName || 'Zoom');
+        setLocalFolders(restored.folders);
+        setSavedFolderNeedsPerm(null);
+        await buildPreview(restored.folders, activeTimezone);
+      } else if (restored.status === 'needs_permission' && restored.rootName) {
+        setSavedFolderNeedsPerm(restored.rootName);
+      }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Re-run preview automatically whenever teacher changes activeTimezone in Header!
@@ -125,11 +139,22 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       const { rootName, folders } = await scanViaDirectoryPicker();
       setRootFolderName(rootName);
       setLocalFolders(folders);
+      setSavedFolderNeedsPerm(null);
       await buildPreview(folders, activeTimezone);
     } catch (err) {
       if ((err as DOMException)?.name !== 'AbortError') {
         appendLog(`Не вдалося відкрити папку: ${err instanceof Error ? err.message : String(err)}`);
       }
+    }
+  };
+
+  const handleRestoreSavedFolder = async () => {
+    const res = await tryRestoreSavedZoomFolder(true);
+    if (res.status === 'restored' && res.folders) {
+      setRootFolderName(res.rootName || 'Zoom');
+      setLocalFolders(res.folders);
+      setSavedFolderNeedsPerm(null);
+      await buildPreview(res.folders, activeTimezone);
     }
   };
 
@@ -384,6 +409,18 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         ) : (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <div className="flex flex-wrap items-center gap-3">
+              {savedFolderNeedsPerm && (
+                <button
+                  type="button"
+                  disabled={running || scanning}
+                  onClick={handleRestoreSavedFolder}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/30"
+                >
+                  <FolderOpen className="h-4 w-4 text-emerald-400" />
+                  Відкрити збережену папку «{savedFolderNeedsPerm}»
+                </button>
+              )}
+
               {supportsDirectoryPicker() ? (
                 <button
                   type="button"

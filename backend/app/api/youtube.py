@@ -13,6 +13,8 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import User
 from app.services.youtube_service import (
+    _shared_secret_path,
+    _shared_token_path,
     build_oauth_authorization_url,
     exchange_oauth_code,
     fetch_channel_title,
@@ -34,6 +36,7 @@ def youtube_status(
 @router.post("/client-secret")
 async def upload_client_secret(
     file: UploadFile = File(...),
+    shared: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -49,18 +52,22 @@ async def upload_client_secret(
             detail="Невірний формат client_secret.json (відсутній об'єкт 'web' або 'installed')",
         )
 
-    user.youtube_client_secret_json = json.dumps(parsed)
-    db.commit()
+    if shared:
+        _shared_secret_path().write_text(json.dumps(parsed), encoding="utf-8")
+    else:
+        user.youtube_client_secret_json = json.dumps(parsed)
+        db.commit()
     return inspect_youtube_status(db, user)
 
 
 @router.post("/token-file")
 async def upload_existing_token_file(
     file: UploadFile = File(...),
+    shared: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Allows importing an existing token.json from the desktop app in 1 click."""
+    """Allows importing an existing token.json (personal or shared school channel) in 1 click."""
     raw_str = (await file.read()).decode("utf-8", errors="replace")
     try:
         parsed = json.loads(raw_str)
@@ -70,13 +77,16 @@ async def upload_existing_token_file(
     if "refresh_token" not in parsed and "token" not in parsed:
         raise HTTPException(status_code=400, detail="Файл не схожий на OAuth token.json")
 
-    user.youtube_token_json = json.dumps(parsed)
-    db.commit()
+    if shared:
+        _shared_token_path().write_text(json.dumps(parsed), encoding="utf-8")
+    else:
+        user.youtube_token_json = json.dumps(parsed)
+        db.commit()
 
     creds, _ = get_valid_youtube_credentials(db, user)
     if creds:
         title = fetch_channel_title(creds)
-        if title:
+        if title and not shared:
             user.youtube_channel_title = title
             db.commit()
 
@@ -127,6 +137,21 @@ def youtube_oauth_callback(
 
     sep = "&" if "?" in ret else "?"
     return RedirectResponse(url=f"{ret}{sep}youtube=connected")
+
+
+@router.post("/share-current")
+def share_current_youtube_to_school(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Promotes the current user's YouTube credentials to the shared school channel."""
+    if not user.youtube_token_json:
+        raise HTTPException(status_code=400, detail="Спочатку підключіть або імпортуйте YouTube-токен")
+
+    if user.youtube_client_secret_json:
+        _shared_secret_path().write_text(user.youtube_client_secret_json, encoding="utf-8")
+    _shared_token_path().write_text(user.youtube_token_json, encoding="utf-8")
+    return inspect_youtube_status(db, user)
 
 
 @router.delete("/disconnect")

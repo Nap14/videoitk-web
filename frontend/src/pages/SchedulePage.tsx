@@ -13,7 +13,10 @@ const DAYS = [
   { key: 'Sunday', label: 'Неділя', short: 'Нд' },
 ];
 
-const HOURS = Array.from({ length: 16 }, (_, i) => `${String(i + 8).padStart(2, '0')}:00`);
+const START_HOUR = 8;
+const END_HOUR = 23;
+const HOUR_HEIGHT = 72; // px per 60 minutes
+const HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => `${String(i + START_HOUR).padStart(2, '0')}:00`);
 
 const COLOR_SWATCHES = [
   '#3b82f6',
@@ -36,6 +39,8 @@ export const SchedulePage: React.FC = () => {
     defaultTime?: string;
   } | null>(null);
   const [message, setMessage] = useState('');
+  const [draggingSlotId, setDraggingSlotId] = useState<number | null>(null);
+  const [dragTarget, setDragTarget] = useState<{ day: string; hour: string } | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const loadData = async () => {
@@ -84,12 +89,51 @@ export const SchedulePage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  // Group slots by day + hour bucket so lessons at e.g. 16:10 still appear in the 16:00 row!
-  const getSlotsInHourCell = (dayKey: string, hourStr: string) => {
-    const hourPrefix = hourStr.slice(0, 2);
-    return slots.filter(
-      (s) => s.day_of_week === dayKey && s.start_time.slice(0, 2) === hourPrefix
+  const handleMoveSlot = async (slotId: number, targetDay: string, targetHourStr: string) => {
+    const slot = slots.find((s) => s.id === slotId);
+    if (!slot) return;
+    if (slot.day_of_week === targetDay && slot.start_time.slice(0, 2) === targetHourStr.slice(0, 2)) {
+      return;
+    }
+
+    const oldMins = slot.start_time.split(':')[1] || '00';
+    const newStartTime = `${targetHourStr.slice(0, 2)}:${oldMins}`;
+
+    // Optimistic UI update
+    setSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId ? { ...s, day_of_week: targetDay, start_time: newStartTime } : s
+      )
     );
+
+    try {
+      await apiFetch(`/api/schedule/${slotId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          day_of_week: targetDay,
+          start_time: newStartTime,
+          duration_minutes: slot.duration_minutes,
+          course_name: slot.course_name,
+          lms_course_id: slot.lms_course_id,
+          thumbnail_id: slot.thumbnail_id,
+          color: slot.color,
+        }),
+      });
+      await loadData();
+    } catch {
+      await loadData();
+    }
+  };
+
+  const getSlotTopPx = (startTime: string) => {
+    const [hStr, mStr] = startTime.split(':');
+    const h = Number(hStr) || START_HOUR;
+    const m = Number(mStr) || 0;
+    return Math.max(0, ((h - START_HOUR) + m / 60) * HOUR_HEIGHT);
+  };
+
+  const getSlotHeightPx = (durationMinutes: number) => {
+    return Math.max(44, (durationMinutes / 60) * HOUR_HEIGHT - 4);
   };
 
   return (
@@ -149,79 +193,144 @@ export const SchedulePage: React.FC = () => {
         </div>
       )}
 
-      {/* Weekly Visual Grid */}
+      {/* Weekly Proportional Time-Grid with Drag & Drop */}
       <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70">
-        <table className="w-full min-w-[900px] border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-slate-800 bg-slate-950/90">
-              <th className="w-16 px-3 py-3 text-center font-mono text-slate-400">Час</th>
-              {DAYS.map((d) => (
-                <th key={d.key} className="px-2 py-3 text-center font-semibold text-slate-200">
-                  {d.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/60">
-            {HOURS.map((hourStr) => (
-              <tr key={hourStr} className="hover:bg-slate-900/40">
-                <td className="border-r border-slate-800/60 px-2 py-2.5 text-center font-mono text-[11px] text-slate-400">
-                  {hourStr}
-                </td>
-                {DAYS.map((day) => {
-                  const cellSlots = getSlotsInHourCell(day.key, hourStr);
-                  return (
-                    <td
-                      key={day.key}
-                      onClick={() => {
-                        if (cellSlots.length === 0) {
-                          setEditing({ defaultDay: day.key, defaultTime: hourStr });
-                        }
-                      }}
-                      className="h-14 border-r border-slate-800/40 p-1 align-top cursor-pointer hover:bg-slate-800/30"
-                    >
-                      <div className="space-y-1">
-                        {cellSlots.map((slot) => (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditing({ slot });
-                            }}
-                            style={{
-                              borderLeftColor: slot.color || '#3b82f6',
-                            }}
-                            className="w-full rounded-lg border border-slate-700/70 border-l-4 bg-slate-950/90 p-2 text-left shadow transition hover:border-slate-500"
-                          >
-                            <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                              <span className="font-mono font-semibold text-slate-200">
-                                {slot.start_time}
-                              </span>
-                              {slot.lms_course_id && (
-                                <span className="rounded bg-slate-800 px-1 text-[10px] text-indigo-300">
-                                  ID:{slot.lms_course_id}
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 line-clamp-2 font-semibold text-slate-100 leading-tight">
-                              {slot.course_name}
-                            </div>
-                            {slot.thumbnail_name && (
-                              <div className="mt-0.5 truncate text-[10px] text-slate-400">
-                                🖼 {slot.thumbnail_name}
-                              </div>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
+        <div className="min-w-[960px]">
+          {/* Sticky Day Headers */}
+          <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] border-b border-slate-800 bg-slate-950/90 text-xs">
+            <div className="px-2 py-3 text-center font-mono text-slate-400">Час</div>
+            {DAYS.map((d) => (
+              <div key={d.key} className="border-l border-slate-800/60 px-2 py-3 text-center font-semibold text-slate-200">
+                {d.label}
+              </div>
             ))}
-          </tbody>
-        </table>
+          </div>
+
+          {/* Time Grid Body */}
+          <div className="relative grid grid-cols-[64px_repeat(7,minmax(0,1fr))]">
+            {/* Left Hours Column */}
+            <div>
+              {HOURS.map((hourStr) => (
+                <div
+                  key={hourStr}
+                  style={{ height: `${HOUR_HEIGHT}px` }}
+                  className="flex items-start justify-center border-b border-slate-800/60 pt-1.5 font-mono text-[11px] text-slate-400"
+                >
+                  {hourStr}
+                </div>
+              ))}
+            </div>
+
+            {/* 7 Day Columns */}
+            {DAYS.map((day) => {
+              const daySlots = slots.filter((s) => s.day_of_week === day.key);
+              return (
+                <div
+                  key={day.key}
+                  className="relative border-l border-slate-800/60"
+                  style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
+                >
+                  {/* Background Hour Drop Targets */}
+                  {HOURS.map((hourStr) => {
+                    const isOver =
+                      dragTarget?.day === day.key && dragTarget?.hour === hourStr;
+                    return (
+                      <div
+                        key={hourStr}
+                        style={{ height: `${HOUR_HEIGHT}px` }}
+                        onClick={() => setEditing({ defaultDay: day.key, defaultTime: hourStr })}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragTarget?.day !== day.key || dragTarget?.hour !== hourStr) {
+                            setDragTarget({ day: day.key, hour: hourStr });
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragTarget?.day === day.key && dragTarget?.hour === hourStr) {
+                            setDragTarget(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragTarget(null);
+                          const droppedId = Number(e.dataTransfer.getData('text/plain')) || draggingSlotId;
+                          setDraggingSlotId(null);
+                          if (droppedId) {
+                            void handleMoveSlot(droppedId, day.key, hourStr);
+                          }
+                        }}
+                        className={`border-b border-slate-800/50 transition cursor-pointer ${
+                          isOver ? 'bg-indigo-500/20' : 'hover:bg-slate-800/25'
+                        }`}
+                      />
+                    );
+                  })}
+
+                  {/* Positioned Lesson Cards (proportional to duration_minutes!) */}
+                  {daySlots.map((slot) => {
+                    const top = getSlotTopPx(slot.start_time) + 2;
+                    const height = getSlotHeightPx(slot.duration_minutes);
+                    const isDragging = draggingSlotId === slot.id;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggingSlotId(slot.id);
+                          e.dataTransfer.setData('text/plain', String(slot.id));
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={() => {
+                          setDraggingSlotId(null);
+                          setDragTarget(null);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditing({ slot });
+                        }}
+                        style={{
+                          top: `${top}px`,
+                          height: `${height}px`,
+                          borderLeftColor: slot.color || '#3b82f6',
+                        }}
+                        title={`${slot.course_name} (${slot.duration_minutes} хв) — перетягніть для зміни часу`}
+                        className={`absolute left-1 right-1 z-10 flex flex-col justify-between overflow-hidden rounded-lg border border-slate-700/80 border-l-4 bg-slate-950/95 px-2 py-1.5 text-left shadow-md transition hover:border-slate-500 hover:z-20 cursor-grab active:cursor-grabbing ${
+                          isDragging ? 'opacity-40' : ''
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                            <span className="font-mono font-semibold text-slate-200">
+                              {slot.start_time}
+                              {slot.duration_minutes >= 90 && (
+                                <span className="ml-1 text-indigo-300">({slot.duration_minutes}хв)</span>
+                              )}
+                            </span>
+                            {slot.lms_course_id && (
+                              <span className="rounded bg-slate-800 px-1 text-[10px] text-indigo-300">
+                                {slot.lms_course_id}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-100 leading-tight">
+                            {slot.course_name}
+                          </div>
+                        </div>
+
+                        {slot.thumbnail_name && (
+                          <div className="truncate text-[10px] text-slate-400">
+                            🖼 {slot.thumbnail_name}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {editing && (

@@ -84,6 +84,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setMsg('Персональний токен YouTube відключено');
   };
 
+  const handleShareYoutubeToSchool = async () => {
+    try {
+      const res = await apiFetch<YoutubeStatus>('/api/youtube/share-current', { method: 'POST' });
+      onYoutubeUpdated(res);
+      setMsg('Канал збережено як спільний для всіх викладачів! Іншим викладачам більше не потрібно входити в Google-акаунт школи.');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Помилка збереження спільного каналу');
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-3xl">
       {/* Teacher Profile */}
@@ -222,13 +232,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
 
           {user.youtube.connected && user.youtube.source === 'personal' && (
-            <button
-              type="button"
-              onClick={handleDisconnectYoutube}
-              className="rounded-xl border border-rose-500/40 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/15"
-            >
-              Відключити
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleShareYoutubeToSchool}
+                className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-500/20"
+              >
+                Зробити спільним для всієї школи
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnectYoutube}
+                className="rounded-xl border border-rose-500/40 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/15"
+              >
+                Відключити
+              </button>
+            </>
           )}
         </div>
       </div>

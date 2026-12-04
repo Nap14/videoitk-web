@@ -13,21 +13,54 @@ export function supportsDirectoryPicker(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
-/**
- * Scan Zoom folder selected via modern File System Access API (Chrome / Edge / Brave).
- * Allows writing .uploaded_to_youtube marker and optional folder removal after upload!
- */
-export async function scanViaDirectoryPicker(): Promise<{
-  rootName: string;
-  folders: LocalZoomFolder[];
-}> {
-  const picker = (
-    window as unknown as {
-      showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
-    }
-  ).showDirectoryPicker;
+const IDB_NAME = 'videoitk_fs_store';
+const IDB_STORE = 'handles';
+const ZOOM_DIR_KEY = 'zoom_root_dir';
 
-  const rootHandle = await picker({ mode: 'readwrite' });
+function openHandleDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveZoomDirHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  try {
+    const db = await openHandleDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(handle, ZOOM_DIR_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore IndexedDB errors
+  }
+}
+
+export async function loadSavedZoomDirHandle(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const db = await openHandleDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(ZOOM_DIR_KEY);
+      req.onsuccess = () => resolve((req.result as FileSystemDirectoryHandle) || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function scanDirectoryHandle(
+  rootHandle: FileSystemDirectoryHandle
+): Promise<{ rootName: string; folders: LocalZoomFolder[] }> {
   const results: LocalZoomFolder[] = [];
 
   const entriesIter = (
@@ -45,7 +78,6 @@ export async function scanViaDirectoryPicker(): Promise<{
     }
   }
 
-  // If user directly picked a single lesson folder instead of parent Zoom directory:
   if (results.length === 0) {
     const selfScan = await inspectDirectoryHandle(undefined, rootHandle);
     if (selfScan && selfScan.mp4File) {
@@ -55,6 +87,59 @@ export async function scanViaDirectoryPicker(): Promise<{
 
   results.sort((a, b) => a.folderName.localeCompare(b.folderName));
   return { rootName: rootHandle.name, folders: results };
+}
+
+export async function tryRestoreSavedZoomFolder(requestPermissionIfNeeded: boolean): Promise<{
+  status: 'restored' | 'needs_permission' | 'none';
+  rootName?: string;
+  folders?: LocalZoomFolder[];
+}> {
+  if (!supportsDirectoryPicker()) {
+    return { status: 'none' };
+  }
+  const handle = await loadSavedZoomDirHandle();
+  if (!handle) {
+    return { status: 'none' };
+  }
+
+  type PermHandle = FileSystemDirectoryHandle & {
+    queryPermission: (opts: { mode: string }) => Promise<'granted' | 'denied' | 'prompt'>;
+    requestPermission: (opts: { mode: string }) => Promise<'granted' | 'denied' | 'prompt'>;
+  };
+  const permHandle = handle as PermHandle;
+
+  try {
+    let state = await permHandle.queryPermission({ mode: 'readwrite' });
+    if (state !== 'granted' && requestPermissionIfNeeded) {
+      state = await permHandle.requestPermission({ mode: 'readwrite' });
+    }
+    if (state !== 'granted') {
+      return { status: 'needs_permission', rootName: handle.name };
+    }
+    const scanned = await scanDirectoryHandle(handle);
+    return { status: 'restored', rootName: scanned.rootName, folders: scanned.folders };
+  } catch {
+    return { status: 'none' };
+  }
+}
+
+/**
+ * Scan Zoom folder selected via modern File System Access API (Chrome / Edge / Brave).
+ * Persists handle in IndexedDB so teacher does not have to re-select it on next login!
+ */
+export async function scanViaDirectoryPicker(): Promise<{
+  rootName: string;
+  folders: LocalZoomFolder[];
+}> {
+  const picker = (
+    window as unknown as {
+      showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
+    }
+  ).showDirectoryPicker;
+
+  const rootHandle = await picker({ mode: 'readwrite' });
+  await saveZoomDirHandle(rootHandle);
+  return await scanDirectoryHandle(rootHandle);
 }
 
 async function inspectDirectoryHandle(
