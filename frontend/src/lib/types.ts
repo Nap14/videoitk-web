@@ -24,6 +24,7 @@ export interface UserProfile {
   name: string;
   role: string;
   is_admin: boolean;
+  is_superadmin: boolean;
   timezone: string;
   lms_school_id: string;
   lms_health: LmsHealth;

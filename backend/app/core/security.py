@@ -63,10 +63,23 @@ def is_admin(user: User) -> bool:
     return user.role in ("admin", "superadmin")
 
 
+def is_superadmin(user: User) -> bool:
+    return user.role == "superadmin"
+
+
 def require_admin(user: User = Depends(get_current_user)) -> User:
     if not is_admin(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Ця дія доступна лише адміністратору або суперадміну",
+        )
+    return user
+
+
+def require_superadmin(user: User = Depends(get_current_user)) -> User:
+    if not is_superadmin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Змінювати client_secret.json може лише суперадмін",
         )
     return user

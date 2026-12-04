@@ -9,6 +9,7 @@ export const ThumbnailsPage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadAsShared, setUploadAsShared] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'shared'>('all');
   const [feedback, setFeedback] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -146,29 +147,53 @@ export const ThumbnailsPage: React.FC = () => {
         )}
       </div>
 
-      {/* My Thumbnails */}
-      <div className="space-y-3">
-        <h3 className="text-sm font-bold text-slate-200">Мої обкладинки ({myThumbnails.length})</h3>
-        {myThumbnails.length === 0 ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
-            У вас ще немає власних обкладинок.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {myThumbnails.map((t) => (
-              <ThumbnailCard
-                key={t.id}
-                thumb={t}
-                onToggleShare={() => handleToggleShare(t)}
-                onDelete={() => handleDelete(t.id)}
-              />
-            ))}
-          </div>
-        )}
+      {/* Filter Pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        {[
+          { id: 'all', label: `Усі (${items.length})` },
+          { id: 'mine', label: `Тільки мої (${myThumbnails.length})` },
+          { id: 'shared', label: `Спільні школи (${sharedFromOthers.length})` },
+        ].map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilterMode(f.id as 'all' | 'mine' | 'shared')}
+            className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+              filterMode === f.id
+                ? 'border-indigo-500 bg-indigo-600 text-white'
+                : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
+      {/* My Thumbnails */}
+      {filterMode !== 'shared' && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-bold text-slate-200">Мої обкладинки ({myThumbnails.length})</h3>
+          {myThumbnails.length === 0 ? (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+              У вас ще немає власних обкладинок.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {myThumbnails.map((t) => (
+                <ThumbnailCard
+                  key={t.id}
+                  thumb={t}
+                  onToggleShare={() => handleToggleShare(t)}
+                  onDelete={() => handleDelete(t.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Shared Thumbnails from Colleagues */}
-      {sharedFromOthers.length > 0 && (
+      {filterMode !== 'mine' && sharedFromOthers.length > 0 && (
         <div className="space-y-3">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-200">
             <Globe className="h-4 w-4 text-indigo-400" />

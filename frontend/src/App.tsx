@@ -5,7 +5,6 @@ import {
   Image as ImageIcon,
   Rocket,
   Settings as SettingsIcon,
-  Video,
 } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
@@ -115,26 +114,40 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
       />
 
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {/* Sub-navigation bar */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
-              <Video className="h-5 w-5" />
-            </div>
-            <span className="text-base font-bold tracking-tight text-white">VideoITK</span>
-          </div>
-
-          <nav className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/80 p-1.5">
+      <div className="mx-auto flex max-w-[1600px] flex-col md:flex-row">
+        {/* Sticky Left Sidebar (Desktop) */}
+        <aside className="hidden md:flex md:w-60 md:shrink-0 md:flex-col md:sticky md:top-14 md:h-[calc(100vh-3.5rem)] border-r border-slate-800/80 bg-slate-950/60 p-4">
+          <nav className="space-y-1.5">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  activeTab === item.id
+                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
+                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+                }`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        {/* Mobile Sticky Sub-navigation */}
+        <div className="border-b border-slate-800/80 bg-slate-950/90 px-4 py-2 md:hidden">
+          <nav className="flex gap-1.5 overflow-x-auto pb-1">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   activeTab === item.id
                     ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                    : 'bg-slate-900 text-slate-400 hover:text-slate-100'
                 }`}
               >
                 {item.icon}
@@ -144,8 +157,8 @@ export const App: React.FC = () => {
           </nav>
         </div>
 
-        {/* Page Content */}
-        <main>
+        {/* Main Page Content */}
+        <main className="min-w-0 flex-1 px-4 py-6 sm:px-8">
           {activeTab === 'upload' && (
             <UploadPage
               activeTimezone={activeTimezone}

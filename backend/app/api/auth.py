@@ -14,6 +14,7 @@ from app.core.security import (
     get_current_user,
     hash_password,
     is_admin,
+    is_superadmin,
     verify_password,
 )
 from app.models.entities import User
@@ -56,6 +57,7 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
         "name": user.name,
         "role": user.role,
         "is_admin": is_admin(user),
+        "is_superadmin": is_superadmin(user),
         "timezone": user.timezone,
         "lms_school_id": effective_school_id,
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),

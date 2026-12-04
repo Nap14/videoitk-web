@@ -108,9 +108,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         <form onSubmit={handleSaveProfile} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Ім&apos;я</label>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">Ім&apos;я</label>
               <input
                 type="text"
                 value={name}
@@ -120,8 +120,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                Пошта акаунту (для входу та майбутньої синхронізації подій)
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Пошта акаунту
               </label>
               <input
                 type="email"
@@ -129,31 +129,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 value={user.email}
                 className="w-full rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 text-sm text-slate-400"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Використовується для входу та майбутньої синхронізації з Google Calendar
+              </p>
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
-              SendPulse LMS School ID (спільний для школи)
-            </label>
-            <input
-              type="text"
-              disabled={!user.is_admin}
-              value={schoolId}
-              onChange={(e) => setSchoolId(e.target.value)}
-              placeholder={user.is_admin ? 'Наприклад: 12345' : 'Встановлюється адміністратором'}
-              className={`w-full max-w-xs rounded-xl border px-3.5 py-2 font-mono text-sm ${
-                user.is_admin
-                  ? 'border-slate-700 bg-slate-950 text-white'
-                  : 'border-slate-800 bg-slate-950/60 text-slate-400 cursor-not-allowed'
-              }`}
-            />
-            <p className="mt-1 text-[11px] text-slate-500">
-              {user.is_admin
-                ? 'Ви адміністратор: це значення автоматично застосовується для всіх викладачів школи.'
-                : 'Змінювати School ID школи може лише адміністратор. Особистий Bearer-токен оновлюйте через індикатор у шапці сайту.'}
-            </p>
-          </div>
+          {user.is_admin && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                SendPulse LMS School ID (спільний для школи)
+              </label>
+              <input
+                type="text"
+                value={schoolId}
+                onChange={(e) => setSchoolId(e.target.value)}
+                placeholder="Наприклад: 12345"
+                className="w-full max-w-xs rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Ви адміністратор: це значення автоматично застосовується для всіх викладачів школи.
+              </p>
+            </div>
+          )}
 
           <button
             type="submit"
@@ -186,13 +184,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         <p className="text-xs text-slate-400 leading-relaxed">
-          Ви можете завантажити <code>client_secret.json</code> з Google Cloud Console і увійти через браузер,{' '}
-          <b>або</b> одразу імпортувати вже готовий <code>token.json</code> із папки <code>configs/</code> вашої
-          десктопної програми.
+          {user.is_superadmin
+            ? 'Керування інтеграцією YouTube для всієї школи. Ви можете замінити client_secret.json, авторизувати канал у браузері або імпортувати token.json і зробити його спільним для всіх викладачів.'
+            : 'За замовчуванням використовується спільний YouTube-канал школи. За потреби ви можете підключити власний канал через авторизацію в браузері або імпортувати власний token.json.'}
         </p>
 
-        <div className="flex flex-wrap gap-3">
-          {user.is_admin && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          {user.is_superadmin && (
             <>
               <input
                 ref={secretRef}
@@ -208,10 +206,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => secretRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
               >
                 <Upload className="h-4 w-4 text-indigo-400" />
-                1. Завантажити client_secret.json (для школи) {user.youtube.has_client_secret ? '✓' : ''}
+                {user.youtube.has_client_secret ? 'Замінити client_secret.json ✓' : 'Завантажити client_secret.json'}
               </button>
             </>
           )}
@@ -220,10 +218,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             type="button"
             disabled={!user.youtube.has_client_secret}
             onClick={handleStartBrowserOauth}
-            className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-40"
+            className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-40"
           >
             <ExternalLink className="h-4 w-4" />
-            Авторизувати власний YouTube у браузері
+            Авторизувати YouTube у браузері
           </button>
 
           <input
@@ -240,10 +238,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <button
             type="button"
             onClick={() => tokenRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
           >
             <Upload className="h-4 w-4 text-emerald-400" />
-            Імпортувати готовий token.json
+            Імпортувати token.json
           </button>
 
           {user.youtube.connected && user.youtube.source === 'personal' && (
@@ -254,7 +252,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   onClick={handleShareYoutubeToSchool}
                   className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-500/20"
                 >
-                  Зробити спільним для всієї школи
+                  Зробити спільним для школи
                 </button>
               )}
               <button

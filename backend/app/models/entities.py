@@ -40,6 +40,7 @@ class User(Base):
 
     # Placeholder for v2 Google Calendar integration (filtering school@example.com invites)
     google_calendar_sync_enabled = Column(Boolean, default=False, nullable=False)
+    schedule_utc_migrated = Column(Boolean, default=True, nullable=False)
 
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 

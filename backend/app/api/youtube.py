@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_user, is_admin, require_admin
+from app.core.security import get_current_user, is_admin, require_admin, require_superadmin
 from app.models.entities import User
 from app.services.youtube_service import (
     _shared_secret_path,
@@ -37,7 +37,7 @@ def youtube_status(
 async def upload_client_secret(
     file: UploadFile = File(...),
     shared: bool = Query(default=True),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     raw_str = (await file.read()).decode("utf-8", errors="replace")
