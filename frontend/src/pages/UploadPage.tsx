@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { lmsStatusLabel } from '../lib/statusLabels';
 import {
   deleteLocalZoomFolder,
   type LocalZoomFolder,
@@ -323,7 +324,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         })
       );
       for (const r of apiResults) {
-        appendLog(`${r.date} | ${r.course} -> LMS: ${r.status} (${r.details})`);
+        appendLog(`${r.date} | ${r.course} -> ${lmsStatusLabel(r.status)} (${r.details})`);
       }
       appendLog('Синхронізацію з CSV завершено!');
     } catch (err) {
@@ -429,7 +430,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       );
 
       appendLog(
-        `✅ Завантажено: ${compRes.record.youtube_url} | LMS: ${compRes.record.lms_status} (${compRes.record.lms_details})${
+        `✅ Завантажено: ${compRes.record.youtube_url} | ${lmsStatusLabel(compRes.record.lms_status)} (${compRes.record.lms_details})${
           cleanupNote ? ` | ${cleanupNote}` : ''
         }`
       );
@@ -689,7 +690,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                       {r.status === 'synced' ? (
                         <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
                           <CheckCircle2 className="h-4 w-4" />
-                          Синхронізовано {r.lessonName ? `(${r.lessonName})` : ''}
+                          Додано в LMS {r.lessonName ? `(${r.lessonName})` : ''}
                         </span>
                       ) : r.status === 'failed' || r.status === 'auth_error' ? (
                         <span className="inline-flex items-center gap-1.5 font-semibold text-rose-400">

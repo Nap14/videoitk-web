@@ -31,6 +31,22 @@ YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CONTENT_RANGE_RE = re.compile(r"^bytes (\d+-\d+|\*)/\d+$")
 MAX_PROXY_CHUNK_BYTES = 64 * 1024 * 1024
 
+# Human-readable labels for CSV reports (DB keeps the English codes)
+YOUTUBE_STATUS_LABELS = {
+    "pending": "Очікує",
+    "uploading": "Завантажується",
+    "uploaded": "Завантажено",
+    "already_uploaded": "Вже на YouTube",
+    "failed": "Помилка завантаження",
+}
+LMS_STATUS_LABELS = {
+    "pending": "Очікує",
+    "synced": "Додано в LMS",
+    "failed": "Помилка LMS",
+    "auth_error": "Токен LMS недійсний",
+    "skipped": "Пропущено",
+}
+
 
 class ScannedFolderItem(BaseModel):
     folder_name: str
@@ -314,13 +330,23 @@ def export_history_csv(
         writer.writerow(["Date", "Course", "Lesson Name", "Status", "Details"])
         for r in records:
             display = f"{r.course_name}{r.part_suffix}"
-            writer.writerow([r.lesson_date_str, display, r.lms_lesson_name or "", r.lms_status, r.lms_details])
+            writer.writerow(
+                [r.lesson_date_str, display, r.lms_lesson_name or "", LMS_STATUS_LABELS.get(r.lms_status, r.lms_status), r.lms_details]
+            )
         filename = "lms_report.csv"
     else:
         writer.writerow(["Date", "Course", "YouTube URL", "Status", "Details"])
         for r in records:
             display = f"{r.course_name}{r.part_suffix}"
-            writer.writerow([r.lesson_date_str, display, r.youtube_url or "", r.youtube_status, r.youtube_details])
+            writer.writerow(
+                [
+                    r.lesson_date_str,
+                    display,
+                    r.youtube_url or "",
+                    YOUTUBE_STATUS_LABELS.get(r.youtube_status, r.youtube_status),
+                    r.youtube_details,
+                ]
+            )
         filename = "youtube_report.csv"
 
     buf.seek(0)

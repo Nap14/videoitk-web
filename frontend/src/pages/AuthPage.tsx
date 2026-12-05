@@ -92,48 +92,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           </p>
         </div>
 
-        <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-950 p-1 border border-slate-800">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('login');
-              setError('');
-            }}
-            className={`rounded-lg py-2 text-sm font-medium transition ${
-              mode === 'login'
-                ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Вхід
-          </button>
-          <button
-            type="button"
-            disabled={!canRegister}
-            title={canRegister ? undefined : 'Реєстрація — лише за посиланням-запрошенням від адміністратора'}
-            onClick={() => {
-              setMode('register');
-              setError('');
-            }}
-            className={`rounded-lg py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              mode === 'register'
-                ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Реєстрація
-          </button>
-        </div>
+        <h2 className="mb-4 text-center text-lg font-semibold text-white">
+          {mode === 'login' ? 'Вхід у кабінет' : 'Реєстрація за запрошенням'}
+        </h2>
 
         {inviteState === 'invalid' && (
           <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             Це запрошення недійсне, вже використане або прострочене. Попросіть адміністратора надіслати нове.
           </div>
-        )}
-        {inviteState === 'none' && (
-          <p className="mb-4 text-center text-[11px] text-slate-500">
-            Немає акаунта? Реєстрація відбувається за посиланням-запрошенням від адміністратора школи.
-          </p>
         )}
         {inviteState === 'valid' && mode === 'register' && (
           <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
@@ -221,6 +187,34 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
               : 'Створити акаунт викладача'}
           </button>
         </form>
+
+        <div className="mt-5 text-center text-[11px] text-slate-500">
+          {mode === 'register' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+              className="hover:text-slate-300"
+            >
+              Вже маєте акаунт? <span className="text-indigo-400">Увійти</span>
+            </button>
+          ) : canRegister ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError('');
+              }}
+              className="hover:text-slate-300"
+            >
+              У вас є запрошення — <span className="text-indigo-400">створити акаунт</span>
+            </button>
+          ) : (
+            <>Немає акаунта? Попросіть в адміністратора школи посилання-запрошення.</>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { lmsStatusBadgeClass, lmsStatusLabel, youtubeStatusLabel } from '../lib/statusLabels';
 import type { LmsHealth, UploadRecordItem } from '../lib/types';
 
 interface HistoryPageProps {
@@ -78,7 +79,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) =
       }>('/api/lms/retry-pending', { method: 'POST' });
       onLmsHealthChange(res.lms_health);
       setBanner(
-        `Оброблено очікуючих уроків: ${res.processed} (успішно прив'язано в LMS: ${res.synced}, помилок: ${res.failed})`
+        `Оброблено уроків: ${res.processed} (додано в LMS: ${res.synced}, помилок: ${res.failed})`
       );
       await loadHistory();
     } catch (err) {
@@ -221,7 +222,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) =
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : (
-                        <span className="text-rose-400">{r.youtube_status}</span>
+                        <span className={r.youtube_status === 'failed' ? 'text-rose-400' : 'text-slate-400'}>
+                          {youtubeStatusLabel(r.youtube_status)}
+                        </span>
                       )}
                       {r.youtube_details && (
                         <div className="text-[11px] text-slate-400">{r.youtube_details}</div>
@@ -230,15 +233,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) =
 
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                          r.lms_status === 'synced'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : r.lms_status === 'skipped'
-                            ? 'bg-slate-800 text-slate-400'
-                            : 'bg-rose-500/20 text-rose-300'
-                        }`}
+                        className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${lmsStatusBadgeClass(
+                          r.lms_status
+                        )}`}
                       >
-                        {r.lms_status}
+                        {lmsStatusLabel(r.lms_status)}
                       </span>
                       {r.lms_lesson_name && (
                         <div className="mt-0.5 text-[11px] text-slate-300">
