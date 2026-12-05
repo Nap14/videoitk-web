@@ -29,10 +29,14 @@ const COLOR_SWATCHES = [
   '#ef4444',
 ];
 
-export const SchedulePage: React.FC = () => {
+interface SchedulePageProps {
+  activeTimezone: string;
+}
+
+export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) => {
   const [slots, setSlots] = useState<ScheduleSlotItem[]>([]);
   const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
-  const [scheduleTz, setScheduleTz] = useState('Europe/Kyiv');
+  const [scheduleTz, setScheduleTz] = useState(activeTimezone || 'Europe/Kyiv');
   const [editing, setEditing] = useState<{
     slot?: ScheduleSlotItem;
     defaultDay?: string;
@@ -45,17 +49,20 @@ export const SchedulePage: React.FC = () => {
 
   const loadData = async () => {
     const [schedRes, thumbRes] = await Promise.all([
-      apiFetch<{ timezone: string; slots: ScheduleSlotItem[] }>('/api/schedule'),
+      apiFetch<{ timezone: string; slots: ScheduleSlotItem[] }>(
+        `/api/schedule?tz=${encodeURIComponent(activeTimezone)}`
+      ),
       apiFetch<{ thumbnails: ThumbnailItem[] }>('/api/thumbnails'),
     ]);
     setSlots(schedRes.slots || []);
-    setScheduleTz(schedRes.timezone || 'Europe/Kyiv');
+    setScheduleTz(schedRes.timezone || activeTimezone);
     setThumbnails(thumbRes.thumbnails || []);
   };
 
   useEffect(() => {
     void loadData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTimezone]);
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

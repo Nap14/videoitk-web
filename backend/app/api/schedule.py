@@ -17,6 +17,7 @@ from app.services.schedule_matcher import (
     convert_weekly_slot_tz,
     export_schedule_json,
     import_schedule_json,
+    safe_zoneinfo,
 )
 
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
@@ -60,6 +61,7 @@ def serialize_slot(s: ScheduleSlot, target_tz: str = "Europe/Kyiv") -> Dict[str,
 
 @router.get("")
 def list_schedule(
+    tz: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -69,7 +71,9 @@ def list_schedule(
         .order_by(ScheduleSlot.start_time.asc())
         .all()
     )
-    teacher_tz = user.timezone or "Europe/Kyiv"
+    raw_tz = tz.strip() if tz and tz.strip() else (user.timezone or "Europe/Kyiv")
+    tz_obj = safe_zoneinfo(raw_tz, user.timezone or "Europe/Kyiv")
+    teacher_tz = getattr(tz_obj, "key", raw_tz)
     # Distinct courses list for quick manual course override dropdown on Upload page
     seen_courses: Dict[str, Dict[str, Any]] = {}
     for s in slots:

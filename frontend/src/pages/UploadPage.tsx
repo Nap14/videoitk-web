@@ -47,6 +47,54 @@ interface EditableRow extends PreviewItem {
   uploadError?: string;
 }
 
+interface CsvPreviewRow {
+  date: string;
+  course: string;
+  youtubeUrl: string;
+  status: 'ready' | 'synced' | 'failed' | 'auth_error' | 'skipped';
+  lessonName?: string;
+  details?: string;
+}
+
+function parseCsvLines(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.trim());
+    if (row.some((c) => c.length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
 export const UploadPage: React.FC<UploadPageProps> = ({
   activeTimezone,
   onLmsHealthChange,
@@ -62,6 +110,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [running, setRunning] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvRows, setCsvRows] = useState<CsvPreviewRow[]>([]);
   const [savedFolderNeedsPerm, setSavedFolderNeedsPerm] = useState<string | null>(null);
   const [openTooltipFolder, setOpenTooltipFolder] = useState<string | null>(null);
 
@@ -205,6 +254,29 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [key]: value } : r)));
   };
 
+  const handleCsvFileSelected = async (file: File | null) => {
+    setCsvFile(file);
+    if (!file) {
+      setCsvRows([]);
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = parseCsvLines(text.replace(/^\uFEFF/, ''));
+      const dataRows = parsed.slice(1).map((cols) => ({
+        date: cols[0] || '',
+        course: cols[1] || '',
+        youtubeUrl: cols[2] || '',
+        status: (cols[2] ? 'ready' : 'skipped') as CsvPreviewRow['status'],
+        details: cols[2] ? '' : 'Порожнє посилання YouTube',
+      }));
+      setCsvRows(dataRows);
+      appendLog(`Завантажено CSV «${file.name}»: ${dataRows.length} рядків.`);
+    } catch {
+      setCsvRows([]);
+    }
+  };
+
   const runCsvOnlyMode = async () => {
     if (!csvFile) {
       appendLog('Оберіть CSV-файл зі звітом YouTube для синхронізації LMS');
@@ -228,7 +300,29 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       if (data.lms_health) {
         onLmsHealthChange(data.lms_health);
       }
-      for (const r of data.results || []) {
+      const apiResults = (data.results || []) as Array<{
+        date: string;
+        course: string;
+        lms_lesson_name?: string;
+        status: CsvPreviewRow['status'];
+        details: string;
+      }>;
+      setCsvRows((prev) =>
+        prev.map((row) => {
+          const match = apiResults.find(
+            (r) => r.date === row.date && r.course === row.course
+          );
+          return match
+            ? {
+                ...row,
+                status: match.status,
+                lessonName: match.lms_lesson_name,
+                details: match.details,
+              }
+            : row;
+        })
+      );
+      for (const r of apiResults) {
         appendLog(`${r.date} | ${r.course} -> LMS: ${r.status} (${r.details})`);
       }
       appendLog('Синхронізацію з CSV завершено!');
@@ -445,7 +539,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
             <input
               type="file"
               accept=".csv"
-              onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+              onChange={(e) => void handleCsvFileSelected(e.target.files?.[0] || null)}
               className="text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-700"
             />
             <button
@@ -538,6 +632,67 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* CSV Preview Table (Mode 3: LMS only) */}
+      {mode === '3' && csvRows.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 bg-slate-950/80 text-slate-400 uppercase">
+                <tr>
+                  <th className="px-4 py-3">Дата уроку</th>
+                  <th className="px-4 py-3">Курс</th>
+                  <th className="px-4 py-3">YouTube</th>
+                  <th className="px-4 py-3">Статус LMS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {csvRows.map((r, i) => (
+                  <tr key={`${r.date}-${r.course}-${i}`} className="hover:bg-slate-900/50">
+                    <td className="px-4 py-3 font-mono font-semibold text-slate-200">{r.date}</td>
+                    <td className="px-4 py-3 font-semibold text-white">{r.course}</td>
+                    <td className="px-4 py-3">
+                      {r.youtubeUrl ? (
+                        <a
+                          href={r.youtubeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-indigo-400 hover:underline"
+                        >
+                          {r.youtubeUrl}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {r.status === 'synced' ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Синхронізовано {r.lessonName ? `(${r.lessonName})` : ''}
+                        </span>
+                      ) : r.status === 'failed' || r.status === 'auth_error' ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-rose-400">
+                          <XCircle className="h-4 w-4" />
+                          {r.details || 'Помилка LMS'}
+                        </span>
+                      ) : r.status === 'skipped' ? (
+                        <span className="text-slate-400">{r.details || 'Пропущено'}</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-400">
+                          <UploadCloud className="h-4 w-4" />
+                          Готове до синхронізації
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Preview Table */}
       {mode !== '3' && rows.length > 0 && (

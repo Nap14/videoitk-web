@@ -105,7 +105,7 @@ export const App: React.FC = () => {
             onLmsHealthChange={(h) => handleUpdateLmsHealth(h)}
           />
         )}
-        {activeTab === 'schedule' && <SchedulePage />}
+        {activeTab === 'schedule' && <SchedulePage activeTimezone={activeTimezone} />}
         {activeTab === 'thumbnails' && <ThumbnailsPage />}
         {activeTab === 'history' && (
           <HistoryPage onLmsHealthChange={(h) => handleUpdateLmsHealth(h)} />
@@ -115,6 +115,7 @@ export const App: React.FC = () => {
             user={user}
             onUserUpdated={setUser}
             onYoutubeUpdated={handleYoutubeUpdated}
+            onLmsHealthUpdated={(h, sid) => handleUpdateLmsHealth(h, sid)}
           />
         )}
       </main>
