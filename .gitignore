@@ -23,3 +23,6 @@ backend/data/
 !backend/data/.gitkeep
 *client_secret*.json
 token.json
+
+# Local tool config
+.mcp.json
