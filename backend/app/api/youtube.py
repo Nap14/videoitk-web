@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+import logging
+from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
-import jwt
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -16,7 +17,15 @@ from app.core.secret_store import (
     save_shared_youtube_token,
     save_user_youtube_token,
 )
-from app.core.security import get_current_user, is_admin, require_admin, require_superadmin
+from app.core.security import (
+    OAUTH_STATE_TTL_SECONDS,
+    create_purpose_token,
+    decode_purpose_token,
+    get_current_user,
+    is_admin,
+    require_admin,
+    require_superadmin,
+)
 from app.models.entities import User
 from app.services.lms_service import get_school_settings
 from app.services.youtube_service import (
@@ -29,6 +38,49 @@ from app.services.youtube_service import (
 )
 
 router = APIRouter(prefix="/api/youtube", tags=["youtube"])
+logger = logging.getLogger("videoitk.youtube")
+
+MAX_JSON_UPLOAD_BYTES = 256 * 1024
+
+
+def safe_return_url(raw: Optional[str]) -> str:
+    """
+    Where to send the browser after Google OAuth. Only same-site relative paths ("/settings") or
+    absolute URLs whose origin is one of our own frontends (CORS_ORIGINS / PUBLIC_BASE_URL) are allowed —
+    anything else would make the callback an open redirect to a phishing site.
+    """
+    default = "/"
+    if not raw:
+        return default
+    raw = raw.strip()
+    if raw.startswith("/") and not raw.startswith("//") and "\\" not in raw:
+        return raw
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return default
+    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    allowed = {o.lower() for o in settings.CORS_ORIGINS}
+    if settings.PUBLIC_BASE_URL:
+        allowed.add(settings.PUBLIC_BASE_URL.lower())
+    return raw if origin in allowed else default
+
+
+def _redirect_uri(request: Request) -> str:
+    base_url = settings.PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
+    return f"{base_url}/api/youtube/oauth/callback"
+
+
+def _read_json_upload(file: UploadFile, label: str) -> Dict[str, Any]:
+    raw = file.file.read(MAX_JSON_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_JSON_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"Файл {label} завеликий")
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"Файл {label} не є валідним JSON")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail=f"Файл {label} має містити JSON-об'єкт")
+    return parsed
 
 
 @router.get("/status")
@@ -40,16 +92,12 @@ def youtube_status(
 
 
 @router.post("/client-secret")
-async def upload_client_secret(
+def upload_client_secret(
     file: UploadFile = File(...),
     user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    raw_str = (await file.read()).decode("utf-8", errors="replace")
-    try:
-        parsed = json.loads(raw_str)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Файл не є валідним JSON")
+    parsed = _read_json_upload(file, "client_secret.json")
 
     if "web" not in parsed and "installed" not in parsed:
         raise HTTPException(
@@ -62,7 +110,7 @@ async def upload_client_secret(
 
 
 @router.post("/token-file")
-async def upload_existing_token_file(
+def upload_existing_token_file(
     file: UploadFile = File(...),
     shared: bool = Query(default=False),
     user: User = Depends(get_current_user),
@@ -72,11 +120,7 @@ async def upload_existing_token_file(
     if shared and not is_admin(user):
         raise HTTPException(status_code=403, detail="Лише адміністратор може оновлювати спільний канал школи")
 
-    raw_str = (await file.read()).decode("utf-8", errors="replace")
-    try:
-        parsed = json.loads(raw_str)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Файл token.json не є валідним JSON")
+    parsed = _read_json_upload(file, "token.json")
 
     if "refresh_token" not in parsed and "token" not in parsed:
         raise HTTPException(status_code=400, detail="Файл не схожий на OAuth token.json")
@@ -106,12 +150,13 @@ def start_youtube_oauth(
     frontend_return_url: str = Query(default="/settings"),
     user: User = Depends(get_current_user),
 ) -> Dict[str, str]:
-    base_url = str(request.base_url).rstrip("/")
-    redirect_uri = f"{base_url}/api/youtube/oauth/callback"
-    state = jwt.encode(
-        {"uid": user.id, "ret": frontend_return_url},
-        settings.JWT_SECRET,
-        algorithm=settings.JWT_ALGORITHM,
+    redirect_uri = _redirect_uri(request)
+    # `state` is a signed, 10-minute token telling the callback WHICH teacher started the login
+    # and where to return. It cannot be forged or reused later.
+    state = create_purpose_token(
+        "oauth_state",
+        {"uid": user.id, "ret": safe_return_url(frontend_return_url)},
+        OAUTH_STATE_TTL_SECONDS,
     )
     try:
         auth_url = build_oauth_authorization_url(redirect_uri=redirect_uri, state=state)
@@ -123,26 +168,34 @@ def start_youtube_oauth(
 @router.get("/oauth/callback")
 def youtube_oauth_callback(
     request: Request,
-    code: str = Query(...),
     state: str = Query(...),
+    code: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
+    payload = decode_purpose_token(state, "oauth_state")
+    if not payload:
+        raise HTTPException(status_code=400, detail="Посилання авторизації недійсне або прострочене. Спробуйте ще раз.")
     try:
-        payload = jwt.decode(state, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
         uid = int(payload["uid"])
-        ret = str(payload.get("ret") or "/settings")
-    except Exception:
+    except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Недійсний параметр state")
+    ret = safe_return_url(str(payload.get("ret") or "/"))
+    sep = "&" if "?" in ret else "?"
+
+    if error or not code:  # e.g. the teacher pressed "Cancel" on Google's consent screen
+        return RedirectResponse(url=f"{ret}{sep}youtube=error")
 
     user = db.query(User).filter(User.id == uid).first()
     if not user:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
-    base_url = str(request.base_url).rstrip("/")
-    redirect_uri = f"{base_url}/api/youtube/oauth/callback"
-    exchange_oauth_code(db, user, code=code, redirect_uri=redirect_uri)
+    try:
+        exchange_oauth_code(db, user, code=code, redirect_uri=_redirect_uri(request))
+    except Exception:
+        logger.exception("Google OAuth code exchange failed")
+        return RedirectResponse(url=f"{ret}{sep}youtube=error")
 
-    sep = "&" if "?" in ret else "?"
     return RedirectResponse(url=f"{ret}{sep}youtube=connected")
 
 

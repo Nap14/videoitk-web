@@ -12,9 +12,22 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-export function thumbnailImageUrl(thumbId: number): string {
-  const tok = getStoredToken() || '';
-  return `/api/thumbnails/${thumbId}/image?token=${encodeURIComponent(tok)}`;
+/** Error thrown by apiFetch: keeps HTTP status and the structured `detail` from FastAPI. */
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+
+  /** Machine-readable code when the backend sends `detail: {code, message}` (e.g. 'slot_conflict'). */
+  get code(): string | undefined {
+    const d = this.detail as { code?: unknown } | null;
+    return d && typeof d === 'object' && typeof d.code === 'string' ? d.code : undefined;
+  }
 }
 
 export async function apiFetch<T = unknown>(
@@ -36,16 +49,20 @@ export async function apiFetch<T = unknown>(
 
   const res = await fetch(path, { ...options, headers });
   if (!res.ok) {
-    let detail = `Помилка запиту (${res.status})`;
+    let message = `Помилка запиту (${res.status})`;
+    let detail: unknown = null;
     try {
       const errJson = await res.json();
-      if (typeof errJson.detail === 'string') {
-        detail = errJson.detail;
+      detail = errJson.detail;
+      if (typeof detail === 'string') {
+        message = detail;
+      } else if (detail && typeof detail === 'object' && typeof (detail as { message?: unknown }).message === 'string') {
+        message = (detail as { message: string }).message;
       }
     } catch {
       // ignore
     }
-    throw new Error(detail);
+    throw new ApiError(message, res.status, detail);
   }
   return (await res.json()) as T;
 }

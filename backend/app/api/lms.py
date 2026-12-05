@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user, is_admin
 from app.models.entities import ScheduleSlot, UploadRecord, User
@@ -19,7 +20,9 @@ from app.services.lms_service import (
     get_school_settings,
     inspect_lms_token,
 )
-from app.services.schedule_matcher import match_datetime_to_slot, safe_zoneinfo
+from app.services.schedule_matcher import find_slot_occurrence, safe_zoneinfo
+
+MAX_CSV_BYTES = 5 * 1024 * 1024
 
 router = APIRouter(prefix="/api/lms", tags=["lms"])
 
@@ -198,19 +201,26 @@ def retry_all_pending_lms(
 
 
 @router.post("/sync-csv")
-async def sync_from_youtube_csv(
+def sync_from_youtube_csv(
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Mode 3 compatibility: sync LMS lessons from an uploaded YouTube CSV report."""
-    raw = (await file.read()).decode("utf-8-sig", errors="replace")
+    """
+    Mode 3 compatibility: sync LMS lessons from an uploaded YouTube CSV report
+    (columns: Date "dd.mm.YYYY HH:MM" in school time, Course, YouTube URL).
+    Re-uploading the same CSV reuses existing history rows instead of duplicating them.
+    """
+    raw_bytes = file.file.read(MAX_CSV_BYTES + 1)
+    if len(raw_bytes) > MAX_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV файл завеликий (максимум 5 МБ)")
+    raw = raw_bytes.decode("utf-8-sig", errors="replace")
     rows = list(csv.reader(io.StringIO(raw)))
     if len(rows) <= 1:
         raise HTTPException(status_code=400, detail="CSV файл порожній або не містить рядків")
 
     slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
-    sched_tz = user.timezone or "Europe/Kyiv"
+    sched_tz = settings.SCHOOL_TIMEZONE
     results: List[Dict[str, Any]] = []
 
     for row in rows[1:]:
@@ -225,21 +235,42 @@ async def sync_from_youtube_csv(
             results.append({"date": date_str, "course": course_label, "status": "skipped", "details": "Невірна дата"})
             continue
 
-        slot = match_datetime_to_slot(dt, slots, "UTC")
-        lms_cid = slot.lms_course_id if slot else ""
-        rec = UploadRecord(
-            user_id=user.id,
-            folder_name=f"CSV Import ({date_str})",
-            recording_dt_iso=dt.isoformat(),
-            lesson_date_str=date_str,
-            timezone_used=sched_tz,
-            course_name=course_label,
-            lms_course_id=lms_cid,
-            youtube_url=yt_url,
-            youtube_status="already_uploaded",
-            lms_status="pending",
+        found = find_slot_occurrence(dt, slots)
+        lms_cid = found[0].lms_course_id if found else ""
+
+        rec = (
+            db.query(UploadRecord)
+            .filter(UploadRecord.user_id == user.id, UploadRecord.youtube_url == yt_url)
+            .order_by(UploadRecord.id.desc())
+            .first()
         )
-        db.add(rec)
+        if rec and rec.lms_status == "synced":
+            results.append(
+                {
+                    "id": rec.id,
+                    "date": date_str,
+                    "course": course_label,
+                    "lms_lesson_name": rec.lms_lesson_name,
+                    "status": "synced",
+                    "details": "Вже синхронізовано раніше",
+                }
+            )
+            continue
+        if rec is None:
+            rec = UploadRecord(
+                user_id=user.id,
+                folder_name=f"CSV Import ({date_str})",
+                recording_dt_iso=dt.isoformat(),
+                lesson_date_str=date_str,
+                timezone_used=sched_tz,
+                course_name=course_label,
+                youtube_url=yt_url,
+                youtube_status="already_uploaded",
+                lms_status="pending",
+            )
+            db.add(rec)
+        if lms_cid:
+            rec.lms_course_id = lms_cid
         db.commit()
         db.refresh(rec)
 

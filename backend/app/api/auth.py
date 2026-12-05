@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -15,9 +15,13 @@ from app.core.security import (
     hash_password,
     is_admin,
     is_superadmin,
+    login_rate_limiter,
+    require_admin,
+    validate_password_strength,
     verify_password,
 )
-from app.models.entities import User
+from app.models.entities import Invite, User
+from app.services.invite_service import create_invite, find_usable_invite, serialize_invite
 from app.services.lms_service import (
     clean_lms_token,
     get_effective_school_id,
@@ -33,8 +37,19 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255)
     name: str = Field(..., min_length=1, max_length=255)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=1, max_length=256)
     timezone: str = Field(default="Europe/Kyiv", max_length=64)
+    invite_token: str = Field(default="", max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., max_length=256)
+    new_password: str = Field(..., max_length=256)
+
+
+class CreateInviteRequest(BaseModel):
+    email: Optional[str] = Field(default=None, max_length=255)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=30)
 
 
 class LoginRequest(BaseModel):
@@ -68,9 +83,26 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
 
 @router.post("/register")
 def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Registration is invite-only: an admin creates a single-use link in Settings."""
+    invite = find_usable_invite(db, req.invite_token)
+    if not invite:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Реєстрація можлива лише за дійсним запрошенням від адміністратора",
+        )
+
     norm_email = req.email.strip().lower()
     if "@" not in norm_email:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Введіть коректну email-адресу")
+    if invite.email and invite.email != norm_email:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Це запрошення створене для іншої email-адреси",
+        )
+
+    pw_error = validate_password_strength(req.password)
+    if pw_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=pw_error)
 
     existing = db.query(User).filter(User.email == norm_email).first()
     if existing:
@@ -83,10 +115,13 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
         email=norm_email,
         name=req.name.strip(),
         password_hash=hash_password(req.password),
-        role="teacher",
+        role=invite.role or "teacher",
         timezone=tz_key,
     )
     db.add(user)
+    db.flush()
+    invite.used_at = datetime.now(timezone.utc)
+    invite.used_by_user_id = user.id
     db.commit()
     db.refresh(user)
 
@@ -95,11 +130,25 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
 
 
 @router.post("/login")
-def login(req: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)) -> Dict[str, Any]:
     norm_email = req.email.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    keys = (f"email:{norm_email}", f"ip:{client_ip}")
+
+    wait = login_rate_limiter.retry_after(*keys)
+    if wait:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Забагато невдалих спроб входу. Спробуйте через {max(1, wait // 60)} хв.",
+            headers={"Retry-After": str(wait)},
+        )
+
     user = db.query(User).filter(User.email == norm_email).first()
     if not user or not verify_password(req.password, user.password_hash):
+        login_rate_limiter.register_failure(*keys)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Невірна пошта або пароль")
+
+    login_rate_limiter.reset(f"email:{norm_email}")
 
     token = create_access_token(user.id, user.email, user.role)
     return {"access_token": token, "user": serialize_user(db, user)}
@@ -141,3 +190,64 @@ def update_profile(
     db.commit()
     db.refresh(user)
     return {"user": serialize_user(db, user)}
+
+
+@router.post("/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    if not verify_password(req.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Поточний пароль невірний")
+    pw_error = validate_password_strength(req.new_password)
+    if pw_error:
+        raise HTTPException(status_code=400, detail=pw_error)
+    user.password_hash = hash_password(req.new_password)
+    db.commit()
+    return {"changed": True}
+
+
+# --- Invites ------------------------------------------------------------------------------------
+
+@router.get("/invites/{token}")
+def check_invite(token: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Public: lets the registration page show whether a link is still valid (and prefill email)."""
+    inv = find_usable_invite(db, token)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Запрошення недійсне, вже використане або прострочене")
+    return {"valid": True, "email": inv.email, "expires_at": serialize_invite(inv)["expires_at"]}
+
+
+@router.get("/invites")
+def list_invites(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    items = db.query(Invite).order_by(Invite.id.desc()).limit(100).all()
+    return {"invites": [serialize_invite(i) for i in items]}
+
+
+@router.post("/invites")
+def create_invite_endpoint(
+    req: CreateInviteRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    email = (req.email or "").strip().lower() or None
+    if email:
+        if "@" not in email:
+            raise HTTPException(status_code=400, detail="Введіть коректну email-адресу")
+        if db.query(User).filter(User.email == email).first():
+            raise HTTPException(status_code=409, detail="Користувач із такою поштою вже існує")
+    inv, raw = create_invite(db, user, email=email, expires_in_days=req.expires_in_days)
+    # The raw token is returned ONCE; the frontend builds the link from its own origin.
+    return {"invite": serialize_invite(inv), "token": raw}
+
+
+@router.delete("/invites/{invite_id}")
+def revoke_invite(invite_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    inv = db.query(Invite).filter(Invite.id == invite_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Запрошення не знайдено")
+    if not inv.used_at and not inv.revoked_at:
+        inv.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"invite": serialize_invite(inv)}

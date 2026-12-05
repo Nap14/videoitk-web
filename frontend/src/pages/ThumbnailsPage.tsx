@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Globe, Image as ImageIcon, Lock, Sparkles, Trash2, UploadCloud } from 'lucide-react';
-import { apiFetch, getStoredToken, thumbnailImageUrl } from '../lib/api';
+import { apiFetch, getStoredToken } from '../lib/api';
 import { formatBytes } from '../lib/timezones';
 import type { ThumbnailItem } from '../lib/types';
 
@@ -233,7 +233,7 @@ const ThumbnailCard: React.FC<{
   <div className="group overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow transition hover:border-slate-700">
     <div className="relative aspect-video bg-slate-950">
       <img
-        src={thumbnailImageUrl(thumb.id)}
+        src={thumb.image_url}
         alt={thumb.name}
         className="h-full w-full object-cover"
       />

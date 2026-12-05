@@ -113,7 +113,7 @@ def inspect_lms_token(user: User, verify_online: bool = False, db: Optional[Sess
 
     if verify_online:
         client = SendPulseLmsClient(token)
-        ok, err_msg = client.ping_token(school_id)
+        ok, err_msg = client.ping_token(school_id)  # ok is None when SendPulse could not be reached
         online_ok = ok
         online_error = err_msg
         user.lms_last_api_ok = ok
@@ -126,6 +126,18 @@ def inspect_lms_token(user: User, verify_online: bool = False, db: Optional[Sess
             "status": "invalid",
             "label": "LMS: помилка доступу",
             "message": online_error or "SendPulse відхилив токен (401/403). Натисніть, щоб оновити.",
+            "school_id": school_id,
+            "expires_at": expires_at_iso,
+            "seconds_remaining": seconds_remaining,
+            "has_token": True,
+        }
+
+    if online_ok is None and online_error:
+        return {
+            "color": "yellow",
+            "status": "unknown",
+            "label": "LMS: не вдалося перевірити",
+            "message": online_error,
             "school_id": school_id,
             "expires_at": expires_at_iso,
             "seconds_remaining": seconds_remaining,
@@ -370,12 +382,15 @@ class SendPulseLmsClient:
             "Accept-Encoding": "identity",
         }
 
-    def ping_token(self, school_id: str = "", sample_course_id: str = "") -> Tuple[bool, str]:
-        """Verify that SendPulse accepts the Bearer token."""
+    def ping_token(self, school_id: str = "", sample_course_id: str = "") -> Tuple[Optional[bool], str]:
+        """
+        Verify that SendPulse accepts the Bearer token.
+        Returns (True, "") if accepted, (False, msg) if rejected (401/403),
+        (None, msg) if we could not tell (network error, 5xx, rate limit...).
+        """
         if not self.token:
             return False, "Токен порожній"
 
-        # Try lightweight edu-service endpoint
         probe_url = (
             f"{self.BASE_URL}/courses/{school_id}/{sample_course_id}/lessons"
             if school_id and sample_course_id
@@ -383,12 +398,17 @@ class SendPulseLmsClient:
         )
         try:
             res = requests.get(probe_url, headers=self.headers, timeout=8)
-            if res.status_code in (401, 403):
-                return False, f"SendPulse повернув {res.status_code} — токен недійсний або стух"
-            # Even 404 on /schools when authenticated vs 401 when unauthenticated confirms auth passed!
-            return True, ""
         except requests.RequestException as exc:
-            return False, f"Помилка з'єднання з SendPulse: {exc}"
+            return None, f"Не вдалося з'єднатися з SendPulse: {exc.__class__.__name__}"
+
+        if res.status_code in (401, 403):
+            return False, f"SendPulse повернув {res.status_code} — токен недійсний або стух"
+        if 200 <= res.status_code < 300:
+            return True, ""
+        if res.status_code == 404:
+            # Auth is checked before routing: 404 means the token was accepted (path just doesn't exist)
+            return True, ""
+        return None, f"SendPulse тимчасово недоступний ({res.status_code}) — стан токена невідомий"
 
     def sync_video(
         self,

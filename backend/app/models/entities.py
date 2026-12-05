@@ -95,24 +95,25 @@ class Thumbnail(Base):
 
 
 class ScheduleSlot(Base):
+    """
+    A recurring weekly lesson stored as WALL-CLOCK time in its own timezone (normally the school's,
+    e.g. 'Tuesday 18:00 Europe/Kyiv'). Converting to UTC/teacher time happens per concrete date, so DST
+    changes and teacher travel never shift the lesson.
+    """
     __tablename__ = "schedule_slots"
-    __table_args__ = (UniqueConstraint("user_id", "day_of_week_utc", "start_time_utc", name="uq_user_day_time_utc"),)
+    __table_args__ = (UniqueConstraint("user_id", "day_of_week", "start_time", name="uq_user_day_time"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
 
-    # Stored strictly in UTC using proper SQL TIME type
-    day_of_week_utc = Column(String(16), nullable=False)  # Monday .. Sunday (in UTC)
-    start_time_utc = Column(Time, nullable=False)         # SQL TIME in UTC (e.g. 15:00:00)
-
-    # Reference timezone in which the slot was defined (e.g. 'Europe/Kyiv' for school/GCal or teacher's TZ)
-    source_timezone = Column(String(64), nullable=False, default="Europe/Kyiv")
+    day_of_week = Column(String(16), nullable=False)  # Monday .. Sunday, in `timezone`
+    start_time = Column(Time, nullable=False)          # wall-clock time in `timezone`
+    timezone = Column(String(64), nullable=False, default="Europe/Kyiv")
 
     duration_minutes = Column(Integer, nullable=False, default=50)
     course_name = Column(String(255), nullable=False)
     lms_course_id = Column(String(64), nullable=False, default="")
 
-    # Pure relational FK to thumbnails(id) — no duplicated filename column
     thumbnail_id = Column(Integer, ForeignKey("thumbnails.id", ondelete="SET NULL"), nullable=True)
 
     color = Column(String(32), nullable=False, default="#3b82f6")
@@ -120,6 +121,22 @@ class ScheduleSlot(Base):
 
     user = relationship("User", back_populates="schedule_slots")
     thumbnail = relationship("Thumbnail")
+
+
+class Invite(Base):
+    """Single-use registration link created by an admin. Only the SHA-256 of the token is stored."""
+    __tablename__ = "invites"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    email = Column(String(255), nullable=True)  # optional: lock the invite to one address
+    role = Column(String(32), nullable=False, default="teacher")
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    used_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class UploadRecord(Base):

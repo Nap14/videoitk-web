@@ -14,9 +14,21 @@ export const App: React.FC = () => {
   const [initializing, setInitializing] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTabKey>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('youtube') === 'connected' ? 'settings' : 'upload';
+    return params.get('youtube') ? 'settings' : 'upload';
   });
   const [activeTimezone, setActiveTimezone] = useState<string>('Europe/Kyiv');
+
+  // Result of the Google OAuth redirect (?youtube=connected|error): tell the user, then clean the URL
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const yt = url.searchParams.get('youtube');
+    if (!yt) return;
+    url.searchParams.delete('youtube');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    if (yt === 'error') {
+      window.setTimeout(() => window.alert('Не вдалося підключити YouTube. Спробуйте ще раз.'), 300);
+    }
+  }, []);
 
   useEffect(() => {
     const tok = getStoredToken();

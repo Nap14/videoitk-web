@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-import jwt
+import hashlib
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -11,7 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import (
+    THUMBNAIL_LINK_TTL_SECONDS,
+    create_purpose_token,
+    decode_purpose_token,
+    get_current_user,
+    is_admin,
+)
 from app.models.entities import Thumbnail, User
 from app.services.thumbnail_service import (
     delete_user_thumbnail,
@@ -26,8 +33,20 @@ class ShareThumbnailRequest(BaseModel):
     is_shared: bool
 
 
+def thumbnail_image_url(t: Thumbnail) -> str:
+    """
+    Short-lived link that grants access to THIS image only (not the user's session), so it can sit in
+    an <img src> without leaking the login token into logs/history. `v` changes when the file is
+    replaced, which busts the browser cache.
+    """
+    sig = create_purpose_token("thumb", {"tid": t.id}, THUMBNAIL_LINK_TTL_SECONDS)
+    v = hashlib.sha1(t.storage_filename.encode("utf-8")).hexdigest()[:10]
+    return f"/api/thumbnails/{t.id}/image?v={v}&sig={sig}"
+
+
 def serialize_thumbnail(t: Thumbnail, current_user_id: int) -> Dict[str, Any]:
     return {
+        "image_url": thumbnail_image_url(t),
         "id": t.id,
         "name": t.name,
         "mime_type": t.mime_type,
@@ -57,7 +76,7 @@ def list_thumbnails(
 
 
 @router.post("")
-async def upload_thumbnails(
+def upload_thumbnails(
     files: List[UploadFile] = File(...),
     is_shared: bool = Query(default=False),
     user: User = Depends(get_current_user),
@@ -66,8 +85,12 @@ async def upload_thumbnails(
     saved: List[Dict[str, Any]] = []
     errors: List[str] = []
 
+    limit = settings.MAX_THUMBNAIL_UPLOAD_BYTES
     for f in files:
-        raw = await f.read()
+        raw = f.file.read(limit + 1)
+        if len(raw) > limit:
+            errors.append(f"{f.filename}: файл більший за {limit // (1024 * 1024)} МБ")
+            continue
         try:
             thumb = process_and_store_thumbnail(db, user, f.filename or "thumbnail.jpg", raw)
             if is_shared and not thumb.is_shared:
@@ -94,7 +117,7 @@ def toggle_thumbnail_share(
     thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id).first()
     if not thumb:
         raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
-    if thumb.user_id != user.id and user.role not in ("admin", "superadmin"):
+    if thumb.user_id != user.id and not is_admin(user):
         raise HTTPException(status_code=403, detail="Ви можете змінювати доступ лише до власних обкладинок")
     thumb.is_shared = req.is_shared
     db.commit()
@@ -105,28 +128,15 @@ def toggle_thumbnail_share(
 @router.get("/{thumb_id}/image")
 def serve_thumbnail_image(
     thumb_id: int,
-    token: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> FileResponse:
-    """
-    Serves the teacher's private or shared thumbnail image (supports JWT via ?token=... for <img> tags).
-    """
-    if not token:
-        raise HTTPException(status_code=401, detail="Необхідний токен доступу")
-    try:
-        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-        user_id = int(payload["sub"])
-    except Exception:
-        raise HTTPException(status_code=401, detail="Недійсний токен")
+    """Serves an image via the signed link produced by `thumbnail_image_url` (see /api/thumbnails)."""
+    payload = decode_purpose_token(sig or "", "thumb")
+    if not payload or payload.get("tid") != thumb_id:
+        raise HTTPException(status_code=401, detail="Посилання на обкладинку недійсне або прострочене")
 
-    thumb = (
-        db.query(Thumbnail)
-        .filter(
-            Thumbnail.id == thumb_id,
-            or_(Thumbnail.user_id == user_id, Thumbnail.is_shared.is_(True)),
-        )
-        .first()
-    )
+    thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id).first()
     if not thumb:
         raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
 
@@ -134,7 +144,11 @@ def serve_thumbnail_image(
     if not path.exists():
         raise HTTPException(status_code=404, detail="Файл обкладинки відсутній на диску")
 
-    return FileResponse(str(path), media_type=thumb.mime_type)
+    return FileResponse(
+        str(path),
+        media_type=thumb.mime_type,
+        headers={"Cache-Control": "private, max-age=3600", "Referrer-Policy": "no-referrer"},
+    )
 
 
 @router.delete("/{thumb_id}")

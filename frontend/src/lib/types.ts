@@ -34,6 +34,8 @@ export interface UserProfile {
 
 export interface ThumbnailItem {
   id: number;
+  /** Short-lived signed link for <img src> (does not contain the session token) */
+  image_url: string;
   name: string;
   mime_type: string;
   size_bytes: number;
@@ -48,8 +50,13 @@ export interface ThumbnailItem {
 
 export interface ScheduleSlotItem {
   id: number;
+  /** Day/time in the requested (teacher's current) timezone, for the current week */
   day_of_week: string;
   start_time: string;
+  /** Canonical lesson time in school timezone (e.g. Europe/Kyiv) */
+  source_day_of_week: string;
+  source_start_time: string;
+  source_timezone: string;
   duration_minutes: number;
   course_name: string;
   lms_course_id: string;
@@ -71,6 +78,7 @@ export interface PreviewItem {
   size_bytes: number;
   recording_dt_iso: string;
   lesson_date_str: string;
+  timezone_used: string;
   matched_slot_id: number | null;
   course_name: string;
   part_suffix: string;
@@ -102,4 +110,15 @@ export interface UploadRecordItem {
   lms_status: string;
   lms_details: string;
   created_at: string | null;
+}
+
+export interface InviteItem {
+  id: number;
+  email: string | null;
+  role: string;
+  status: 'active' | 'used' | 'expired' | 'revoked';
+  created_at: string | null;
+  expires_at: string | null;
+  used_at: string | null;
+  used_by_user_id: number | null;
 }

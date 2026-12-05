@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Video, Mail, Lock, User as UserIcon } from 'lucide-react';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { detectBrowserTimezone } from '../lib/timezones';
@@ -8,8 +8,23 @@ interface AuthPageProps {
   onAuthenticated: (user: UserProfile) => void;
 }
 
+function readInviteToken(): string {
+  return new URLSearchParams(window.location.search).get('invite')?.trim() || '';
+}
+
+function clearInviteFromUrl(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('invite');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
 export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [inviteToken] = useState(readInviteToken);
+  const [inviteState, setInviteState] = useState<'none' | 'checking' | 'valid' | 'invalid'>(
+    inviteToken ? 'checking' : 'none'
+  );
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
+  const [mode, setMode] = useState<'login' | 'register'>(inviteToken ? 'register' : 'login');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -17,6 +32,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const [error, setError] = useState('');
 
   const detectedTz = detectBrowserTimezone();
+
+  useEffect(() => {
+    if (!inviteToken) return;
+    (async () => {
+      try {
+        const res = await apiFetch<{ valid: boolean; email: string | null }>(
+          `/api/auth/invites/${encodeURIComponent(inviteToken)}`
+        );
+        setInviteState('valid');
+        if (res.email) {
+          setInviteEmail(res.email);
+          setEmail(res.email);
+        }
+      } catch {
+        setInviteState('invalid');
+        setMode('login');
+      }
+    })();
+  }, [inviteToken]);
+
+  const canRegister = inviteState === 'valid';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,13 +63,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
       const payload =
         mode === 'login'
           ? { email, password }
-          : { email, name, password, timezone: detectedTz };
+          : { email, name, password, timezone: detectedTz, invite_token: inviteToken };
 
       const res = await apiFetch<{ access_token: string; user: UserProfile }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       setStoredToken(res.access_token);
+      if (inviteToken) clearInviteFromUrl();
       onAuthenticated(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка авторизації');
@@ -72,11 +109,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           </button>
           <button
             type="button"
+            disabled={!canRegister}
+            title={canRegister ? undefined : 'Реєстрація — лише за посиланням-запрошенням від адміністратора'}
             onClick={() => {
               setMode('register');
               setError('');
             }}
-            className={`rounded-lg py-2 text-sm font-medium transition ${
+            className={`rounded-lg py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
               mode === 'register'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
@@ -85,6 +124,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
             Реєстрація
           </button>
         </div>
+
+        {inviteState === 'invalid' && (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            Це запрошення недійсне, вже використане або прострочене. Попросіть адміністратора надіслати нове.
+          </div>
+        )}
+        {inviteState === 'none' && (
+          <p className="mb-4 text-center text-[11px] text-slate-500">
+            Немає акаунта? Реєстрація відбувається за посиланням-запрошенням від адміністратора школи.
+          </p>
+        )}
+        {inviteState === 'valid' && mode === 'register' && (
+          <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            Вас запросили до VideoITK. Створіть акаунт викладача.
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
@@ -116,6 +171,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
                 type="email"
                 required
                 value={email}
+                readOnly={mode === 'register' && Boolean(inviteEmail)}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="teacher@gmail.com"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
@@ -130,10 +186,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={mode === 'register' ? 8 : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Мінімум 6 символів"
+                placeholder={mode === 'register' ? 'Мінімум 8 символів, літери та цифри' : 'Ваш пароль'}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -155,7 +211,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || (mode === 'register' && !canRegister)}
             className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
           >
             {loading

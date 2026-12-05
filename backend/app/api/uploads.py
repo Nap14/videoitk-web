@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -24,6 +26,10 @@ from app.services.youtube_service import (
 )
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
+
+YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+CONTENT_RANGE_RE = re.compile(r"^bytes (\d+-\d+|\*)/\d+$")
+MAX_PROXY_CHUNK_BYTES = 64 * 1024 * 1024
 
 
 class ScannedFolderItem(BaseModel):
@@ -47,12 +53,12 @@ class InitUploadRequest(BaseModel):
     part_suffix: str = ""
     lms_course_id: str = ""
     thumbnail_id: Optional[int] = None
-    file_size_bytes: int
+    file_size_bytes: int = Field(..., gt=0)
     mime_type: str = "video/mp4"
 
 
 class CompleteUploadRequest(BaseModel):
-    youtube_video_id: str
+    youtube_video_id: str = Field(..., max_length=32)
     sync_lms: bool = True
 
 
@@ -87,6 +93,11 @@ def preview_folders(
     raw_items = [item.model_dump() for item in req.folders]
     preview = preview_scanned_folders(db, user, raw_items, req.recording_timezone)
     return {"items": preview, "schedule_timezone": user.timezone}
+
+
+
+class FailUploadRequest(BaseModel):
+    details: str = Field(default="", max_length=500)
 
 
 @router.post("/init")
@@ -157,8 +168,12 @@ async def upload_chunk_proxy(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
-    Automatic fallback endpoint when direct browser -> YouTube PUT hits CORS restrictions.
-    Forwards individual chunks directly to Google's resumable upload session.
+    Fallback when the direct browser -> YouTube PUT hits CORS restrictions: forwards one chunk to
+    Google's resumable session. An empty body with "Content-Range: bytes */TOTAL" asks YouTube how
+    many bytes it already has (used by the browser to resume after a network error).
+
+    The endpoint is async only to read the request body; the slow HTTP call to YouTube runs in a
+    worker thread so other teachers' requests are not blocked meanwhile.
     """
     rec = (
         db.query(UploadRecord)
@@ -167,25 +182,29 @@ async def upload_chunk_proxy(
     )
     if not rec or not rec.resumable_upload_url:
         raise HTTPException(status_code=404, detail="Активну сесію завантаження не знайдено")
+    resumable_url = rec.resumable_upload_url
 
-    content_range = request.headers.get("x-upload-content-range") or request.headers.get("content-range")
-    if not content_range:
-        raise HTTPException(status_code=400, detail="Відсутній заголовок Content-Range")
+    content_range = (request.headers.get("x-upload-content-range") or request.headers.get("content-range") or "").strip()
+    if not CONTENT_RANGE_RE.match(content_range):
+        raise HTTPException(status_code=400, detail="Відсутній або некоректний заголовок Content-Range")
+
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > MAX_PROXY_CHUNK_BYTES:
+        raise HTTPException(status_code=413, detail="Чанк завеликий")
 
     content_type = request.headers.get("content-type", "video/mp4")
     chunk_bytes = await request.body()
 
     try:
-        http_status, completed_json, range_hdr = proxy_chunk_to_youtube(
-            resumable_url=rec.resumable_upload_url,
+        http_status, completed_json, range_hdr = await run_in_threadpool(
+            proxy_chunk_to_youtube,
+            resumable_url=resumable_url,
             chunk_bytes=chunk_bytes,
             content_range=content_range,
             content_type=content_type,
         )
     except Exception as exc:
-        rec.youtube_status = "failed"
-        rec.youtube_details = str(exc)[:500]
-        db.commit()
+        # Don't mark the record failed here: the browser retries and may still succeed.
         raise HTTPException(status_code=502, detail=str(exc))
 
     if http_status in (200, 201) and completed_json:
@@ -209,6 +228,8 @@ def complete_upload_endpoint(
         raise HTTPException(status_code=404, detail="Запис завантаження не знайдено")
 
     vid = req.youtube_video_id.strip()
+    if not YOUTUBE_VIDEO_ID_RE.match(vid):
+        raise HTTPException(status_code=400, detail="Некоректний ID відео YouTube")
     rec.youtube_video_id = vid
     rec.youtube_url = f"https://youtu.be/{vid}"
     rec.youtube_status = "uploaded"
@@ -239,6 +260,24 @@ def complete_upload_endpoint(
         "record": serialize_record(rec),
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
+
+
+@router.post("/{record_id}/fail")
+def fail_upload_endpoint(
+    record_id: int,
+    req: FailUploadRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Browser reports that the upload gave up after all retries."""
+    rec = db.query(UploadRecord).filter(UploadRecord.id == record_id, UploadRecord.user_id == user.id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Запис завантаження не знайдено")
+    if rec.youtube_status == "uploading":
+        rec.youtube_status = "failed"
+        rec.youtube_details = req.details[:500]
+        db.commit()
+    return {"record": serialize_record(rec)}
 
 
 @router.get("/history")

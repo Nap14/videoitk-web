@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
 
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -36,10 +37,11 @@ def convert_weekly_slot_tz(
     hhmm: str,
     from_tz_name: str,
     to_tz_name: str,
+    reference: Optional[datetime] = None,
 ) -> Tuple[str, str]:
     """
-    Convert a recurring weekly (day_of_week, HH:MM) from `from_tz_name` to `to_tz_name`
-    using the current week as reference so DST offset is accurate.
+    Convert a recurring weekly (day_of_week, HH:MM) from `from_tz_name` to `to_tz_name` for the week
+    containing `reference` (default: now). Used for DISPLAY only — the offset is valid for that week.
     """
     if day_of_week not in DAYS_ORDER:
         return day_of_week, hhmm
@@ -51,8 +53,8 @@ def convert_weekly_slot_tz(
     from_tz = safe_zoneinfo(from_tz_name)
     to_tz = safe_zoneinfo(to_tz_name)
 
-    now_in_from = datetime.now(from_tz)
-    monday = (now_in_from - timedelta(days=now_in_from.weekday())).date()
+    ref = (reference or datetime.now(from_tz)).astimezone(from_tz)
+    monday = (ref - timedelta(days=ref.weekday())).date()
     target_date = monday + timedelta(days=DAYS_ORDER.index(day_of_week))
     dt_from = datetime(target_date.year, target_date.month, target_date.day, h, m, tzinfo=from_tz)
     dt_to = dt_from.astimezone(to_tz)
@@ -76,37 +78,59 @@ def parse_zoom_folder_datetime(folder_name: str, tz_name: str) -> Optional[datet
         return None
 
 
-def match_datetime_to_slot(
+def _slot_occurrences_around(slot: ScheduleSlot, around: datetime, days: int = 2) -> List[datetime]:
+    """Concrete start datetimes (aware, in the slot's own timezone) within ±`days` of `around`."""
+    tz = safe_zoneinfo(slot.timezone or "Europe/Kyiv")
+    local = around.astimezone(tz)
+    if slot.day_of_week not in DAYS_ORDER:
+        return []
+    out: List[datetime] = []
+    for delta in range(-days, days + 1):
+        d = (local + timedelta(days=delta)).date()
+        if d.strftime("%A") != slot.day_of_week:
+            continue
+        t = slot.start_time
+        # Wall-clock time in the slot's zone; zoneinfo resolves the correct UTC offset for THAT date.
+        out.append(datetime(d.year, d.month, d.day, t.hour, t.minute, tzinfo=tz))
+    return out
+
+
+MATCH_EARLY_MINUTES = 5
+MATCH_LATE_MINUTES = 5
+
+
+def find_slot_occurrence(
     rec_dt: datetime,
     slots: List[ScheduleSlot],
-    slot_tz_name: str = "UTC",
-) -> Optional[ScheduleSlot]:
-    utc_dt = rec_dt.astimezone(safe_zoneinfo(slot_tz_name))
-    day_name = utc_dt.strftime("%A")
-    v_min = utc_dt.hour * 60 + utc_dt.minute
+) -> Optional[Tuple[ScheduleSlot, datetime]]:
+    """
+    Finds the lesson a recording belongs to. Works on absolute instants, so it is correct across DST
+    changes, across midnight and for slots defined in different timezones.
 
-    day_slots: List[Tuple[int, ScheduleSlot]] = []
+    A recording matches a lesson if it started between (start - 5 min) and (start + duration + 5 min),
+    but never later than 5 min before the next lesson starts.
+    """
+    occurrences: List[Tuple[datetime, ScheduleSlot]] = []
     for s in slots:
-        if s.day_of_week_utc != day_name:
-            continue
-        t_obj = s.start_time_utc
-        day_slots.append((t_obj.hour * 60 + t_obj.minute, s))
+        for occ in _slot_occurrences_around(s, rec_dt):
+            occurrences.append((occ, s))
+    occurrences.sort(key=lambda x: x[0])
 
-    day_slots.sort(key=lambda x: x[0])
-
-    for i, (l_min, slot) in enumerate(day_slots):
-        start_min = l_min - 5
-        duration = int(slot.duration_minutes or 50)
-        if i + 1 < len(day_slots):
-            next_l_min = day_slots[i + 1][0]
-            end_min = min(l_min + duration + 5, next_l_min - 5)
-        else:
-            end_min = l_min + duration + 5
-
-        if start_min <= v_min < end_min:
-            return slot
-
+    early = timedelta(minutes=MATCH_EARLY_MINUTES)
+    late = timedelta(minutes=MATCH_LATE_MINUTES)
+    for i, (occ, slot) in enumerate(occurrences):
+        start = occ - early
+        end = occ + timedelta(minutes=int(slot.duration_minutes or 50)) + late
+        if i + 1 < len(occurrences):
+            end = min(end, occurrences[i + 1][0] - early)
+        if start <= rec_dt < end:
+            return slot, occ
     return None
+
+
+def match_datetime_to_slot(rec_dt: datetime, slots: List[ScheduleSlot]) -> Optional[ScheduleSlot]:
+    found = find_slot_occurrence(rec_dt, slots)
+    return found[0] if found else None
 
 
 def preview_scanned_folders(
@@ -144,11 +168,17 @@ def preview_scanned_folders(
         local_marker_vid = (item.get("marker_video_id") or "").strip()
 
         rec_dt = parse_zoom_folder_datetime(folder_name, recording_timezone)
-        sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
-        matched_slot = match_datetime_to_slot(rec_dt, slots, "UTC") if rec_dt else None
+        found = find_slot_occurrence(rec_dt, slots) if rec_dt else None
+        matched_slot = found[0] if found else None
+        # Matched lessons are dated in the lesson's own timezone (school time) — that's how the LMS
+        # names lessons. Unmatched recordings are shown in the teacher's timezone.
+        if found:
+            sched_dt: Optional[datetime] = found[1]
+        else:
+            sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
 
         if matched_slot and sched_dt:
-            key = (sched_dt.strftime("%Y-%m-%d"), matched_slot.id)
+            key = (sched_dt.strftime("%Y-%m-%d %H:%M"), matched_slot.id)
             slot_groups.setdefault(key, []).append(idx)
 
         parsed_entries.append(
@@ -197,6 +227,8 @@ def preview_scanned_folders(
         thumbnail_id = slot.thumbnail_id if slot else (prev.thumbnail_id if prev else None)
         youtube_title = f"{course_name}/{youtube_date_part}{part_suffix}" if course_name and youtube_date_part else ""
 
+        timezone_used = slot.timezone if slot else schedule_tz
+
         if not entry["mp4_filename"]:
             status = "no_video"
         elif already_yt_url:
@@ -213,6 +245,7 @@ def preview_scanned_folders(
                 "size_bytes": entry["size_bytes"],
                 "recording_dt_iso": rec_dt.isoformat() if rec_dt else "",
                 "lesson_date_str": date_display,
+                "timezone_used": timezone_used,
                 "matched_slot_id": slot.id if slot else None,
                 "course_name": course_name,
                 "part_suffix": part_suffix,
@@ -249,7 +282,9 @@ def import_schedule_json(
     thumb_by_name = {t.name.lower(): t for t in thumbs}
     thumb_by_stem = {Path(t.name).stem.lower(): t for t in thumbs}
 
-    origin_tz = getattr(safe_zoneinfo(source_timezone or user.timezone or "Europe/Kyiv"), "key", "Europe/Kyiv")
+    school_tz = settings.SCHOOL_TIMEZONE
+    # schedule.json from the desktop app is in school (Ukrainian) time unless told otherwise
+    origin_tz = getattr(safe_zoneinfo(source_timezone or school_tz, school_tz), "key", school_tz)
     count = 0
 
     for day, day_map in raw_schedule.items():
@@ -261,8 +296,8 @@ def import_schedule_json(
             parts = str(time_str).strip().split(":")
             norm_time = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
 
-            utc_day, utc_hhmm = convert_weekly_slot_tz(day, norm_time, origin_tz, "UTC")
-            utc_time_obj = hhmm_to_time(utc_hhmm)
+            slot_day, slot_hhmm = convert_weekly_slot_tz(day, norm_time, origin_tz, school_tz)
+            slot_time = hhmm_to_time(slot_hhmm)
 
             if isinstance(val, str):
                 c_name = val.strip()
@@ -273,7 +308,10 @@ def import_schedule_json(
             elif isinstance(val, dict):
                 c_name = str(val.get("name", "")).strip()
                 lms_id = str(val.get("lms_course_id", "") or "").strip()
-                duration = int(val.get("duration", 50) or 50)
+                try:
+                    duration = min(max(int(val.get("duration", 50) or 50), 10), 360)
+                except (TypeError, ValueError):
+                    duration = 50
                 color = str(val.get("color") or "#3b82f6")
                 t_name = os.path.basename(str(val.get("thumbnail") or "").strip())
             else:
@@ -290,8 +328,8 @@ def import_schedule_json(
                 db.query(ScheduleSlot)
                 .filter(
                     ScheduleSlot.user_id == user.id,
-                    ScheduleSlot.day_of_week_utc == utc_day,
-                    ScheduleSlot.start_time_utc == utc_time_obj,
+                    ScheduleSlot.day_of_week == slot_day,
+                    ScheduleSlot.start_time == slot_time,
                 )
                 .first()
             )
@@ -300,16 +338,16 @@ def import_schedule_json(
                 existing.lms_course_id = lms_id
                 existing.duration_minutes = duration
                 existing.color = color
-                existing.source_timezone = origin_tz
+                existing.timezone = school_tz
                 if matched_thumb:
                     existing.thumbnail_id = matched_thumb.id
             else:
                 db.add(
                     ScheduleSlot(
                         user_id=user.id,
-                        day_of_week_utc=utc_day,
-                        start_time_utc=utc_time_obj,
-                        source_timezone=origin_tz,
+                        day_of_week=slot_day,
+                        start_time=slot_time,
+                        timezone=school_tz,
                         duration_minutes=duration,
                         course_name=c_name,
                         lms_course_id=lms_id,
@@ -327,17 +365,18 @@ def export_schedule_json(db: Session, user: User) -> Dict[str, Any]:
     slots = (
         db.query(ScheduleSlot)
         .filter(ScheduleSlot.user_id == user.id)
-        .order_by(ScheduleSlot.start_time_utc.asc())
+        .order_by(ScheduleSlot.start_time.asc())
         .all()
     )
-    teacher_tz = user.timezone or "Europe/Kyiv"
+    # Exported in school time so export -> import round-trips regardless of where the teacher is
+    school_tz = settings.SCHOOL_TIMEZONE
     out: Dict[str, Any] = {}
     for s in slots:
         local_day, local_time = convert_weekly_slot_tz(
-            s.day_of_week_utc,
-            time_to_hhmm(s.start_time_utc),
-            "UTC",
-            teacher_tz,
+            s.day_of_week,
+            time_to_hhmm(s.start_time),
+            s.timezone or school_tz,
+            school_tz,
         )
         day_dict = out.setdefault(local_day, {})
         thumb_name = s.thumbnail.name if s.thumbnail else ""

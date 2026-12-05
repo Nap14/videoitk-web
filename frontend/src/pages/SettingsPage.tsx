@@ -13,6 +13,8 @@ import {
   Youtube,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { ChangePasswordForm } from '../components/ChangePasswordForm';
+import { InvitesCard } from '../components/InvitesCard';
 import type { LmsHealth, UserProfile, YoutubeStatus } from '../lib/types';
 
 interface SettingsPageProps {
@@ -234,7 +236,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </form>
           </div>
 
-          <div className="mt-5 pt-2">
+          <div className="mt-5 pt-2 pb-4">
             <button
               type="submit"
               form="profile-form"
@@ -244,6 +246,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {savingProfile ? 'Збереження...' : 'Зберегти профіль'}
             </button>
           </div>
+          <ChangePasswordForm />
         </div>
 
         {/* Card 2: SendPulse LMS Token */}
@@ -481,6 +484,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
         )}
+        {user.is_admin && <InvitesCard />}
       </div>
 
       {/* Roadmap v2 Note */}

@@ -339,6 +339,8 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       return;
     }
 
+    let startedRecordId: number | null = null;
+    let videoUploaded = false;
     try {
       updateRowField(idx, 'liveStatus', 'Ініціалізація сесії YouTube...');
       updateRowField(idx, 'uploadError', undefined);
@@ -354,7 +356,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           folder_name: row.folder_name,
           recording_dt_iso: row.recording_dt_iso,
           lesson_date_str: row.lesson_date_str,
-          timezone_used: activeTimezone,
+          timezone_used: row.timezone_used || activeTimezone,
           course_name: row.course_name.trim(),
           part_suffix: row.part_suffix,
           lms_course_id: row.lms_course_id.trim(),
@@ -364,6 +366,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         }),
       });
 
+      startedRecordId = initRes.record_id;
       const videoId = await uploadVideoResumable({
         recordId: initRes.record_id,
         uploadUrl: initRes.upload_url,
@@ -376,7 +379,16 @@ export const UploadPage: React.FC<UploadPageProps> = ({
             `YouTube: ${pct}% (${transportMode === 'direct' ? 'прямий потік' : 'через сервер'})`
           );
         },
+        onRetry: (attempt, maxAttempts, waitSec) => {
+          updateRowField(
+            idx,
+            'liveStatus',
+            `Зв'язок перервався — повтор ${attempt}/${maxAttempts} через ${waitSec} с...`
+          );
+          appendLog(`⚠️ ${row.folder_name}: збій мережі, повтор ${attempt}/${maxAttempts}`);
+        },
       });
+      videoUploaded = true;
 
       updateRowField(idx, 'liveStatus', 'Обкладинка, плейлист та LMS...');
       const compRes = await apiFetch<{
@@ -426,6 +438,13 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       updateRowField(idx, 'uploadError', msg);
       updateRowField(idx, 'liveStatus', '');
       appendLog(`❌ Помилка (${row.folder_name}): ${msg}`);
+      if (startedRecordId !== null && !videoUploaded) {
+        // Mark the history record as failed so it doesn't stay "uploading" forever
+        void apiFetch(`/api/uploads/${startedRecordId}/fail`, {
+          method: 'POST',
+          body: JSON.stringify({ details: msg.slice(0, 500) }),
+        }).catch(() => undefined);
+      }
     }
   };
 

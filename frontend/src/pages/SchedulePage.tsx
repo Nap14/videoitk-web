@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, Download, Plus, Trash2, Upload, X } from 'lucide-react';
-import { apiFetch, getStoredToken, thumbnailImageUrl } from '../lib/api';
+import { ApiError, apiFetch, getStoredToken } from '../lib/api';
 import type { ScheduleSlotItem, ThumbnailItem } from '../lib/types';
 
 const DAYS = [
@@ -71,7 +71,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
     fd.append('file', file);
     const token = getStoredToken();
     const res = await fetch(
-      `/api/schedule/import?replace=false&timezone=${encodeURIComponent(activeTimezone)}`,
+      // schedule.json is interpreted in school time (Europe/Kyiv) — same as the desktop app
+      '/api/schedule/import?replace=false',
       {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -116,22 +117,23 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
       )
     );
 
+    const body = {
+      day_of_week: targetDay,
+      start_time: newStartTime,
+      input_timezone: activeTimezone,
+      duration_minutes: slot.duration_minutes,
+      course_name: slot.course_name,
+      lms_course_id: slot.lms_course_id,
+      thumbnail_id: slot.thumbnail_id,
+      color: slot.color,
+    };
     try {
-      await apiFetch(`/api/schedule/${slotId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          day_of_week: targetDay,
-          start_time: newStartTime,
-          input_timezone: activeTimezone,
-          duration_minutes: slot.duration_minutes,
-          course_name: slot.course_name,
-          lms_course_id: slot.lms_course_id,
-          thumbnail_id: slot.thumbnail_id,
-          color: slot.color,
-        }),
-      });
-      await loadData();
-    } catch {
+      await saveSlotWithConflictPrompt(`/api/schedule/${slotId}`, 'PUT', body);
+    } catch (err) {
+      if (!(err instanceof SaveCancelledError)) {
+        setMessage(err instanceof Error ? err.message : 'Не вдалося перемістити урок');
+      }
+    } finally {
       await loadData();
     }
   };
@@ -305,7 +307,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
                           height: `${height}px`,
                           borderLeftColor: slot.color || '#3b82f6',
                         }}
-                        title={`${slot.course_name} (${slot.duration_minutes} хв) — перетягніть для зміни часу`}
+                        title={`${slot.course_name} (${slot.duration_minutes} хв)${
+                          slot.source_timezone !== scheduleTz
+                            ? ` · за Києвом: ${slot.source_start_time}`
+                            : ''
+                        } — перетягніть для зміни часу`}
                         className={`absolute left-1 right-1 z-10 flex flex-col justify-between overflow-hidden rounded-lg border border-slate-700/80 border-l-4 bg-slate-950/95 px-2 py-1.5 text-left shadow-md transition hover:border-slate-500 hover:z-20 cursor-grab active:cursor-grabbing ${
                           isDragging ? 'opacity-40' : ''
                         }`}
@@ -362,6 +368,31 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
   );
 };
 
+class SaveCancelledError extends Error {}
+
+/**
+ * Saves a slot; if another lesson already occupies that exact day/time the backend answers 409
+ * and we ask the teacher whether to replace it.
+ */
+async function saveSlotWithConflictPrompt(
+  url: string,
+  method: 'POST' | 'PUT',
+  body: Record<string, unknown>
+): Promise<void> {
+  try {
+    await apiFetch(url, { method, body: JSON.stringify(body) });
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'slot_conflict') {
+      if (!window.confirm(`${err.message}\n\nСтарий урок буде видалено з розкладу.`)) {
+        throw new SaveCancelledError('cancelled');
+      }
+      await apiFetch(url, { method, body: JSON.stringify({ ...body, overwrite: true }) });
+      return;
+    }
+    throw err;
+  }
+}
+
 const LessonModal: React.FC<{
   slot?: ScheduleSlotItem;
   defaultDay?: string;
@@ -406,18 +437,13 @@ const LessonModal: React.FC<{
         color,
       };
       if (slot) {
-        await apiFetch(`/api/schedule/${slot.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
+        await saveSlotWithConflictPrompt(`/api/schedule/${slot.id}`, 'PUT', payload);
       } else {
-        await apiFetch('/api/schedule', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+        await saveSlotWithConflictPrompt('/api/schedule', 'POST', payload);
       }
       await onSaved();
     } catch (err) {
+      if (err instanceof SaveCancelledError) return;
       setError(err instanceof Error ? err.message : 'Помилка збереження');
     } finally {
       setSaving(false);
@@ -499,7 +525,13 @@ const LessonModal: React.FC<{
               <span className="text-slate-400">Час вище вказано за поясом:</span>
               <button
                 type="button"
-                onClick={() => setInputTimezone(activeTimezone)}
+                onClick={() => {
+                  if (slot && inputTimezone !== activeTimezone) {
+                    setDay(slot.day_of_week);
+                    setStartTime(slot.start_time);
+                  }
+                  setInputTimezone(activeTimezone);
+                }}
                 className={`rounded-lg px-2.5 py-1 font-semibold transition ${
                   inputTimezone === activeTimezone
                     ? 'bg-indigo-600 text-white'
@@ -510,7 +542,14 @@ const LessonModal: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={() => setInputTimezone('Europe/Kyiv')}
+                onClick={() => {
+                  if (slot && inputTimezone !== 'Europe/Kyiv') {
+                    // show the canonical school time of this lesson instead of re-interpreting the numbers
+                    setDay(slot.source_day_of_week);
+                    setStartTime(slot.source_start_time);
+                  }
+                  setInputTimezone('Europe/Kyiv');
+                }}
                 className={`rounded-lg px-2.5 py-1 font-semibold transition ${
                   inputTimezone === 'Europe/Kyiv'
                     ? 'bg-indigo-600 text-white'
@@ -585,7 +624,7 @@ const LessonModal: React.FC<{
                     }`}
                   >
                     <img
-                      src={thumbnailImageUrl(t.id)}
+                      src={t.image_url}
                       alt={t.name}
                       className="h-14 w-full rounded object-cover"
                     />

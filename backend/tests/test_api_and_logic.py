@@ -1,27 +1,16 @@
 from __future__ import annotations
 
 import base64
-from datetime import time as dt_time
 import io
 import json
 import os
-import tempfile
 import time
-from pathlib import Path
+from datetime import time as dt_time
 
-# Point DATA_DIR and DATABASE_URL to a clean temp dir before importing app
-_TMP_DIR = tempfile.mkdtemp(prefix="videoitk_test_")
-os.environ["DATA_DIR"] = _TMP_DIR
-os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP_DIR) / 'test.db'}"
+from PIL import Image
 
-from fastapi.testclient import TestClient  # noqa: E402
-from PIL import Image  # noqa: E402
-
-from app.core.database import SessionLocal  # noqa: E402
-from app.main import app  # noqa: E402
-from app.models.entities import ScheduleSlot, User  # noqa: E402
-
-client = TestClient(app)
+from app.core.database import SessionLocal
+from app.models.entities import ScheduleSlot, User
 
 
 def _make_fake_jwt(exp_offset_seconds: int) -> str:
@@ -34,32 +23,12 @@ def _make_fake_jwt(exp_offset_seconds: int) -> str:
     return f"{header}.{payload}.signature"
 
 
-def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
-    # 1. Register Teacher A and Teacher B
-    r1 = client.post(
-        "/api/auth/register",
-        json={"email": "teacher_a@itk.ua", "name": "Олена", "password": "password123", "timezone": "Europe/Kyiv"},
-    )
-    assert r1.status_code == 200
-    tok_a = r1.json()["access_token"]
-    hdr_a = {"Authorization": f"Bearer {tok_a}"}
+def test_teacher_isolation_lms_indicators_thumbnails_and_schedule(client, make_user) -> None:
+    # 1. Teacher A is superadmin (created via CLI/DB), Teacher B is a regular teacher
+    hdr_a = make_user(role="superadmin", timezone="Europe/Kyiv", email="teacher_a@itk.ua")
+    hdr_b = make_user(role="teacher", timezone="Europe/Warsaw", email="teacher_b@itk.ua")
     # Initially red because no LMS token
-    assert r1.json()["user"]["lms_health"]["color"] == "red"
-
-    r2 = client.post(
-        "/api/auth/register",
-        json={"email": "teacher_b@itk.ua", "name": "Максим", "password": "password123", "timezone": "Europe/Warsaw"},
-    )
-    assert r2.status_code == 200
-    tok_b = r2.json()["access_token"]
-    hdr_b = {"Authorization": f"Bearer {tok_b}"}
-
-    # Promote Teacher A to superadmin directly in DB (simulating post-deploy DB setup)
-    with SessionLocal() as db:
-        u_a = db.query(User).filter(User.email == "teacher_a@itk.ua").first()
-        assert u_a is not None and u_a.role == "teacher"
-        u_a.role = "superadmin"
-        db.commit()
+    assert client.get("/api/auth/me", headers=hdr_a).json()["user"]["lms_health"]["color"] == "red"
 
     # Teacher B (role=teacher) CANNOT change global School ID or upload client_secret.json
     forbidden_sid = client.patch("/api/auth/profile", headers=hdr_b, json={"lms_school_id": "888"})
@@ -148,13 +117,12 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert len(thumbs_b) == 1 and thumbs_b[0]["is_shared"] is True and thumbs_b[0]["is_owner"] is False
     assert client.patch(f"/api/thumbnails/{thumb_id}/share", headers=hdr_b, json={"is_shared": False}).status_code == 403
 
-    # Verify ScheduleSlot uses real SQL TIME (`start_time_utc`) in UTC and LMS token is encrypted at rest!
+    # ScheduleSlot is stored as real SQL TIME in SCHOOL time (Kyiv wall clock), LMS token encrypted at rest
     with SessionLocal() as db:
         raw_slot = db.query(ScheduleSlot).first()
         assert raw_slot is not None
-        assert isinstance(raw_slot.start_time_utc, dt_time)
-        assert raw_slot.start_time_utc.hour != 18  # Stored in UTC (15 or 16 depending on DST)
-        assert not hasattr(raw_slot, "thumbnail_name_hint")
+        assert isinstance(raw_slot.start_time, dt_time)
+        assert (raw_slot.day_of_week, raw_slot.start_time.hour, raw_slot.timezone) == ("Monday", 18, "Europe/Kyiv")
 
         u_a_row = db.query(User).filter(User.email == "teacher_a@itk.ua").first()
         assert u_a_row is not None
@@ -191,15 +159,11 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert items[1]["youtube_title"] == "Рибчук/GameSpace/Олена/09.11.2026 Ч2"
 
 
-def test_large_thumbnail_autocompression_and_sendpulse_buttons() -> None:
+def test_large_thumbnail_autocompression_and_sendpulse_buttons(client, make_user) -> None:
     from app.services.lms_service import SendPulseContentService
 
     # 1. Test >2MB noisy PNG auto-compression below YouTube's 2MB limit
-    r = client.post(
-        "/api/auth/register",
-        json={"email": "heavy_img@itk.ua", "name": "Іван", "password": "password123", "timezone": "Europe/Kyiv"},
-    )
-    hdr = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    hdr = make_user()
 
     # Generate high-entropy image > 2.5 MB in PNG
     raw_noise = os.urandom(1200 * 1000 * 3)

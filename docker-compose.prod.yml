@@ -1,0 +1,25 @@
+# Production override: automatic HTTPS (Let's Encrypt) via Caddy in front of the app.
+# Requirements: a domain whose DNS A-record points to this server, ports 80/443 open.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  frontend:
+    ports: !reset []   # not exposed directly; only Caddy talks to it
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:?Задайте DOMAIN у .env, напр. video.school.ua}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

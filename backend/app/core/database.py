@@ -1,23 +1,121 @@
 from __future__ import annotations
 
 import json
-from typing import Generator
+from contextlib import contextmanager
+from typing import Generator, Iterator
 
-from sqlalchemy import create_engine, inspect, text
+import logging
+from pathlib import Path
+
+from sqlalchemy import Connection, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.core.config import settings
 
-connect_args = {"check_same_thread": False} if settings.DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(settings.DATABASE_URL, connect_args=connect_args, future=True)
+logger = logging.getLogger("videoitk.db")
+
+if settings.is_sqlite:
+    engine = create_engine(
+        settings.DATABASE_URL,
+        connect_args={"check_same_thread": False, "timeout": 30},
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):  # type: ignore[no-untyped-def]
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.execute("PRAGMA journal_mode=WAL")  # readers don't block the writer (several teachers at once)
+        cur.close()
+else:
+    engine = create_engine(
+        settings.DATABASE_URL,
+        future=True,
+        pool_pre_ping=True,  # survive DB restarts / idle connection drops on hosted Postgres
+        pool_size=10,
+        max_overflow=10,
+    )
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 Base = declarative_base()
 
+MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
+BASELINE_REVISION = "0001_baseline"
 
-def run_lightweight_migrations() -> None:
+
+def _alembic_config():  # type: ignore[no-untyped-def]
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    cfg.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+    return cfg
+
+
+def run_migrations() -> None:
     """
-    Seamlessly upgrades existing local SQLite / Postgres schemas:
+    Brings the database schema to the latest Alembic revision.
+    - Fresh DB: creates everything via migrations.
+    - DB created before Alembic was introduced: applies the old in-code SQLite fixes, stamps the
+      baseline revision, then upgrades normally.
+    """
+    from alembic import command
+
+    from app.core.secret_store import reencrypt_secret_files
+
+    cfg = _alembic_config()
+    tables = set(inspect(engine).get_table_names())
+    if "alembic_version" not in tables and "users" in tables:
+        logger.info("Existing pre-Alembic database detected: applying legacy fixes and stamping baseline")
+        run_legacy_pre_alembic_migrations()
+        command.stamp(cfg, BASELINE_REVISION)
+
+    command.upgrade(cfg, "head")
+
+    _reencrypt_user_lms_tokens()
+    n = reencrypt_secret_files()
+    if n:
+        logger.info("Re-encrypted %d secret file(s) with the current SECRET_ENCRYPTION_KEY", n)
+
+
+def _reencrypt_user_lms_tokens() -> None:
+    from app.core.secret_store import decrypt_str, encrypt_str, needs_reencryption
+
+    with engine.begin() as conn:
+        rows = conn.execute(text("SELECT id, lms_token_encrypted FROM users")).all()
+        for uid, enc in rows:
+            if enc and needs_reencryption(enc):
+                plain = decrypt_str(enc)
+                if plain:
+                    conn.execute(
+                        text("UPDATE users SET lms_token_encrypted = :v WHERE id = :id"),
+                        {"v": encrypt_str(plain), "id": uid},
+                    )
+
+
+@contextmanager
+def _legacy_fk_off_conn() -> Iterator[Connection]:
+    """
+    Table rebuilds (DROP + RENAME) must run with SQLite foreign keys OFF, otherwise dropping `users`
+    would cascade-delete thumbnails/slots. The PRAGMA only works outside a transaction.
+    """
+    with engine.connect() as conn:
+        if settings.is_sqlite:
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.commit()
+        try:
+            with conn.begin():
+                yield conn
+        finally:
+            if settings.is_sqlite:
+                conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+                conn.commit()
+
+
+def run_legacy_pre_alembic_migrations() -> None:
+    """
+    (Pre-Alembic) Seamlessly upgrades old local SQLite schemas to the baseline revision:
     - Moves any legacy YouTube OAuth JSON blobs out of `users` into encrypted `secret_store`
     - Drops legacy `lms_school_id`, `youtube_client_secret_json`, `youtube_token_json` from `users`
     - Encrypts `lms_token` into `lms_token_encrypted`
@@ -41,13 +139,13 @@ def run_lightweight_migrations() -> None:
     if "thumbnails" in table_names:
         t_cols = {c["name"] for c in insp.get_columns("thumbnails")}
         if "is_shared" not in t_cols:
-            with engine.begin() as conn:
+            with _legacy_fk_off_conn() as conn:
                 conn.execute(text("ALTER TABLE thumbnails ADD COLUMN is_shared BOOLEAN NOT NULL DEFAULT FALSE"))
 
     if "school_settings" in table_names:
         ss_cols = {c["name"] for c in insp.get_columns("school_settings")}
         if "shared_youtube_channel_title" not in ss_cols:
-            with engine.begin() as conn:
+            with _legacy_fk_off_conn() as conn:
                 conn.execute(text("ALTER TABLE school_settings ADD COLUMN shared_youtube_channel_title VARCHAR(255)"))
 
     is_sqlite = settings.DATABASE_URL.startswith("sqlite")
@@ -62,7 +160,7 @@ def run_lightweight_migrations() -> None:
             or "lms_school_id" in u_cols
         )
         if needs_user_rebuild and is_sqlite:
-            with engine.begin() as conn:
+            with _legacy_fk_off_conn() as conn:
                 rows = conn.execute(text("SELECT * FROM users")).mappings().all()
                 migrated_users = []
                 fallback_school_id = ""
@@ -122,7 +220,6 @@ def run_lightweight_migrations() -> None:
                         {"t": shared_ch_title},
                     )
 
-                conn.execute(text("PRAGMA foreign_keys=OFF"))
                 conn.execute(
                     text(
                         """
@@ -168,7 +265,6 @@ def run_lightweight_migrations() -> None:
                 conn.execute(text("ALTER TABLE users_new RENAME TO users"))
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_id ON users (id)"))
-                conn.execute(text("PRAGMA foreign_keys=ON"))
 
     # 2. Migrate legacy `schedule_slots` table if old columns exist (`start_time` string or `thumbnail_name_hint`)
     insp = inspect(engine)
@@ -176,9 +272,8 @@ def run_lightweight_migrations() -> None:
         s_cols = {c["name"] for c in insp.get_columns("schedule_slots")}
         needs_slots_rebuild = "start_time_utc" not in s_cols or "thumbnail_name_hint" in s_cols
         if needs_slots_rebuild and is_sqlite:
-            with engine.begin() as conn:
+            with _legacy_fk_off_conn() as conn:
                 old_slots = conn.execute(text("SELECT * FROM schedule_slots")).mappings().all()
-                conn.execute(text("PRAGMA foreign_keys=OFF"))
                 conn.execute(
                     text(
                         """
@@ -237,7 +332,6 @@ def run_lightweight_migrations() -> None:
                 conn.execute(text("ALTER TABLE schedule_slots_new RENAME TO schedule_slots"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_schedule_slots_id ON schedule_slots (id)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_schedule_slots_user_id ON schedule_slots (user_id)"))
-                conn.execute(text("PRAGMA foreign_keys=ON"))
 
 
 def get_db() -> Generator[Session, None, None]:
