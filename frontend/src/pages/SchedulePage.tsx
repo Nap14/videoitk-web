@@ -70,11 +70,14 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
     const fd = new FormData();
     fd.append('file', file);
     const token = getStoredToken();
-    const res = await fetch('/api/schedule/import?replace=false', {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: fd,
-    });
+    const res = await fetch(
+      `/api/schedule/import?replace=false&timezone=${encodeURIComponent(activeTimezone)}`,
+      {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      }
+    );
     const data = await res.json();
     if (res.ok) {
       setMessage(`Імпортовано уроків із schedule.json: ${data.imported}`);
@@ -119,6 +122,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
         body: JSON.stringify({
           day_of_week: targetDay,
           start_time: newStartTime,
+          input_timezone: activeTimezone,
           duration_minutes: slot.duration_minutes,
           course_name: slot.course_name,
           lms_course_id: slot.lms_course_id,
@@ -345,6 +349,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
           slot={editing.slot}
           defaultDay={editing.defaultDay}
           defaultTime={editing.defaultTime}
+          activeTimezone={activeTimezone}
           thumbnails={thumbnails}
           onClose={() => setEditing(null)}
           onSaved={async () => {
@@ -361,12 +366,22 @@ const LessonModal: React.FC<{
   slot?: ScheduleSlotItem;
   defaultDay?: string;
   defaultTime?: string;
+  activeTimezone: string;
   thumbnails: ThumbnailItem[];
   onClose: () => void;
   onSaved: () => Promise<void>;
-}> = ({ slot, defaultDay = 'Monday', defaultTime = '18:00', thumbnails, onClose, onSaved }) => {
+}> = ({
+  slot,
+  defaultDay = 'Monday',
+  defaultTime = '18:00',
+  activeTimezone,
+  thumbnails,
+  onClose,
+  onSaved,
+}) => {
   const [day, setDay] = useState(slot?.day_of_week || defaultDay);
   const [startTime, setStartTime] = useState(slot?.start_time || defaultTime);
+  const [inputTimezone, setInputTimezone] = useState<string>(activeTimezone || 'Europe/Kyiv');
   const [duration, setDuration] = useState(slot?.duration_minutes ?? 50);
   const [courseName, setCourseName] = useState(slot?.course_name || '');
   const [lmsCourseId, setLmsCourseId] = useState(slot?.lms_course_id || '');
@@ -383,6 +398,7 @@ const LessonModal: React.FC<{
       const payload = {
         day_of_week: day,
         start_time: startTime,
+        input_timezone: inputTimezone,
         duration_minutes: Number(duration) || 50,
         course_name: courseName.trim(),
         lms_course_id: lmsCourseId.trim(),
@@ -477,6 +493,34 @@ const LessonModal: React.FC<{
               />
             </div>
           </div>
+
+          {activeTimezone !== 'Europe/Kyiv' && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
+              <span className="text-slate-400">Час вище вказано за поясом:</span>
+              <button
+                type="button"
+                onClick={() => setInputTimezone(activeTimezone)}
+                className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                  inputTimezone === activeTimezone
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                Мій пояс ({activeTimezone})
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputTimezone('Europe/Kyiv')}
+                className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                  inputTimezone === 'Europe/Kyiv'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                Україна (Europe/Kyiv)
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>

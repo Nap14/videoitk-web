@@ -85,7 +85,6 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
         password_hash=hash_password(req.password),
         role="teacher",
         timezone=tz_key,
-        lms_school_id=settings.DEFAULT_SCHOOL_ID,
     )
     db.add(user)
     db.commit()

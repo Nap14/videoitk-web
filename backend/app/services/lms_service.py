@@ -30,8 +30,6 @@ def get_effective_school_id(db: Session, user: Optional[User] = None) -> str:
     ss = get_school_settings(db)
     if ss.lms_school_id:
         return ss.lms_school_id.strip()
-    if user and user.lms_school_id:
-        return user.lms_school_id.strip()
     return settings.DEFAULT_SCHOOL_ID.strip()
 
 
@@ -72,7 +70,7 @@ def format_duration_uk(seconds: int) -> str:
 
 def inspect_lms_token(user: User, verify_online: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
     token = clean_lms_token(user.lms_token or "")
-    school_id = get_effective_school_id(db, user) if db is not None else (user.lms_school_id or "").strip()
+    school_id = get_effective_school_id(db, user) if db is not None else settings.DEFAULT_SCHOOL_ID.strip()
 
     if not token:
         return {

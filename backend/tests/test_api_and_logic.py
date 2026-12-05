@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import time as dt_time
 import io
 import json
 import os
@@ -101,7 +102,18 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert me_b["lms_health"]["color"] == "red"
     assert me_b["lms_school_id"] == "999"
 
-    # 3. Import schedule.json BEFORE uploading thumbnails, then upload thumbnail and verify auto-linking!
+    # 3. Upload thumbnail GS.png for Teacher A, then import schedule.json and verify pure FK thumbnail_id!
+    img = Image.new("RGB", (800, 450), color=(20, 120, 200))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    up_thumb = client.post(
+        "/api/thumbnails",
+        headers=hdr_a,
+        files=[("files", ("GS.png", buf.getvalue(), "image/png"))],
+    )
+    assert up_thumb.status_code == 200
+    thumb_id = up_thumb.json()["uploaded"][0]["id"]
+
     sched_json = {
         "Monday": {
             "18:00": {
@@ -121,18 +133,6 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert imp.status_code == 200
     assert imp.json()["imported"] == 1
 
-    # Upload an image named GS.png for Teacher A
-    img = Image.new("RGB", (800, 450), color=(20, 120, 200))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    up_thumb = client.post(
-        "/api/thumbnails",
-        headers=hdr_a,
-        files=[("files", ("GS.png", buf.getvalue(), "image/png"))],
-    )
-    assert up_thumb.status_code == 200
-    thumb_id = up_thumb.json()["uploaded"][0]["id"]
-
     # Teacher B cannot see Teacher A's private thumbnails or schedule!
     assert client.get("/api/thumbnails", headers=hdr_b).json()["thumbnails"] == []
     assert client.get("/api/schedule", headers=hdr_b).json()["slots"] == []
@@ -148,11 +148,18 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule() -> None:
     assert len(thumbs_b) == 1 and thumbs_b[0]["is_shared"] is True and thumbs_b[0]["is_owner"] is False
     assert client.patch(f"/api/thumbnails/{thumb_id}/share", headers=hdr_b, json={"is_shared": False}).status_code == 403
 
-    # Verify ScheduleSlot is stored in UTC in DB, while API returns Teacher A's local time (18:00)!
+    # Verify ScheduleSlot uses real SQL TIME (`start_time_utc`) in UTC and LMS token is encrypted at rest!
     with SessionLocal() as db:
         raw_slot = db.query(ScheduleSlot).first()
         assert raw_slot is not None
-        assert raw_slot.start_time != "18:00"  # Stored in UTC (16:00 or 17:00 depending on DST)
+        assert isinstance(raw_slot.start_time_utc, dt_time)
+        assert raw_slot.start_time_utc.hour != 18  # Stored in UTC (15 or 16 depending on DST)
+        assert not hasattr(raw_slot, "thumbnail_name_hint")
+
+        u_a_row = db.query(User).filter(User.email == "teacher_a@itk.ua").first()
+        assert u_a_row is not None
+        assert u_a_row.lms_token_encrypted != fresh_jwt  # Encrypted via Fernet!
+        assert u_a_row.lms_token == fresh_jwt
 
     # Teacher A's schedule slot automatically linked GS.png and returns 18:00 in Europe/Kyiv!
     slots_a = client.get("/api/schedule", headers=hdr_a).json()["slots"]

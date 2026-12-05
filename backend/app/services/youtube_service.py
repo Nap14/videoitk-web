@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 import requests
@@ -13,75 +12,60 @@ from googleapiclient.http import MediaFileUpload
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.secret_store import (
+    delete_user_youtube_token,
+    get_google_client_secret,
+    get_shared_youtube_token,
+    get_user_youtube_token,
+    save_shared_youtube_token,
+    save_user_youtube_token,
+)
 from app.models.entities import Thumbnail, User
+from app.services.lms_service import get_school_settings
 from app.services.thumbnail_service import get_thumbnail_file_path
 
 YOUTUBE_SCOPES = ["https://www.googleapis.com/auth/youtube"]
 
 
-def _shared_secret_path() -> Path:
-    return settings.SHARED_DIR / "client_secret.json"
-
-
-def _shared_token_path() -> Path:
-    return settings.SHARED_DIR / "token.json"
-
-
-def get_effective_client_secret_dict(user: User) -> Optional[Dict[str, Any]]:
-    if user.youtube_client_secret_json:
-        try:
-            return json.loads(user.youtube_client_secret_json)
-        except Exception:
-            pass
-    sp = _shared_secret_path()
-    if sp.exists():
-        try:
-            return json.loads(sp.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return None
+def get_effective_client_secret_dict() -> Optional[Dict[str, Any]]:
+    return get_google_client_secret()
 
 
 def get_valid_youtube_credentials(db: Session, user: User) -> Tuple[Optional[Credentials], str]:
     """
     Returns (Credentials, source) where source is 'personal' | 'shared' | 'none'.
-    Automatically refreshes expired access_token if refresh_token is available.
+    Reads encrypted token from secret_store (never stored in SQL tables).
     """
-    token_json_str: Optional[str] = None
-    source = "none"
+    token_info = get_user_youtube_token(user.id)
+    source = "personal" if token_info else "none"
 
-    if user.youtube_token_json:
-        token_json_str = user.youtube_token_json
-        source = "personal"
-    elif _shared_token_path().exists():
-        token_json_str = _shared_token_path().read_text(encoding="utf-8")
-        source = "shared"
+    if not token_info:
+        token_info = get_shared_youtube_token()
+        if token_info:
+            source = "shared"
 
-    if not token_json_str:
+    if not token_info:
         return None, "none"
 
     try:
-        token_info = json.loads(token_json_str)
-        # If token.json doesn't embed client_id/client_secret, enrich from client_secret.json
-        if ("client_id" not in token_info or "client_secret" not in token_info):
-            cs = get_effective_client_secret_dict(user)
+        token_copy = dict(token_info)
+        if "client_id" not in token_copy or "client_secret" not in token_copy:
+            cs = get_effective_client_secret_dict()
             if cs:
                 inner = cs.get("web") or cs.get("installed") or {}
-                token_info.setdefault("client_id", inner.get("client_id"))
-                token_info.setdefault("client_secret", inner.get("client_secret"))
-                token_info.setdefault("token_uri", inner.get("token_uri", "https://oauth2.googleapis.com/token"))
+                token_copy.setdefault("client_id", inner.get("client_id"))
+                token_copy.setdefault("client_secret", inner.get("client_secret"))
+                token_copy.setdefault("token_uri", inner.get("token_uri", "https://oauth2.googleapis.com/token"))
 
-        creds = Credentials.from_authorized_user_info(token_info, YOUTUBE_SCOPES)
+        creds = Credentials.from_authorized_user_info(token_copy, YOUTUBE_SCOPES)
         if not creds.valid:
             if creds.expired and creds.refresh_token:
                 creds.refresh(Request())
-                refreshed = creds.to_json()
+                refreshed_dict = json.loads(creds.to_json())
                 if source == "personal":
-                    user.youtube_token_json = refreshed
-                    db.commit()
+                    save_user_youtube_token(user.id, refreshed_dict)
                 else:
-                    _shared_token_path().write_text(refreshed, encoding="utf-8")
+                    save_shared_youtube_token(refreshed_dict)
             else:
                 return None, source
         return creds, source
@@ -90,32 +74,38 @@ def get_valid_youtube_credentials(db: Session, user: User) -> Tuple[Optional[Cre
 
 
 def inspect_youtube_status(db: Session, user: User) -> Dict[str, Any]:
-    has_secret = get_effective_client_secret_dict(user) is not None
+    has_secret = get_effective_client_secret_dict() is not None
     creds, source = get_valid_youtube_credentials(db, user)
     if not creds:
         return {
             "connected": False,
             "source": source,
             "has_client_secret": has_secret,
-            "channel_title": user.youtube_channel_title or None,
+            "channel_title": None,
         }
+
+    ss = get_school_settings(db)
+    if source == "personal":
+        ch_title = user.youtube_channel_title or "Особистий канал"
+    else:
+        ch_title = ss.shared_youtube_channel_title or "Спільний канал школи"
+
     return {
         "connected": True,
         "source": source,
         "has_client_secret": has_secret,
-        "channel_title": user.youtube_channel_title or ("Спільний канал школи" if source == "shared" else "Підключено"),
+        "channel_title": ch_title,
     }
 
 
-def build_oauth_authorization_url(user: User, redirect_uri: str, state: str) -> str:
-    cs = get_effective_client_secret_dict(user)
+def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
+    cs = get_effective_client_secret_dict()
     if not cs:
-        raise ValueError("Спочатку завантажте файл client_secret.json у Налаштуваннях YouTube")
+        raise ValueError("Суперадмін ще не налаштував client_secret для Google OAuth")
 
-    # Normalize 'installed' or 'web' client config for web redirect flow
     inner = cs.get("web") or cs.get("installed")
     if not inner:
-        raise ValueError("Невірний формат client_secret.json (очікується ключ 'web' або 'installed')")
+        raise ValueError("Невірний формат client_secret (очікується ключ 'web' або 'installed')")
 
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
     flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES, state=state)
@@ -129,9 +119,9 @@ def build_oauth_authorization_url(user: User, redirect_uri: str, state: str) -> 
 
 
 def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str) -> str:
-    cs = get_effective_client_secret_dict(user)
+    cs = get_effective_client_secret_dict()
     if not cs:
-        raise ValueError("Відсутній client_secret.json")
+        raise ValueError("Відсутній client_secret")
 
     inner = cs.get("web") or cs.get("installed")
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
@@ -141,10 +131,16 @@ def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str) -
     creds = flow.credentials
 
     channel_title = fetch_channel_title(creds) or "YouTube Канал"
-    user.youtube_token_json = creds.to_json()
+    save_user_youtube_token(user.id, json.loads(creds.to_json()))
     user.youtube_channel_title = channel_title
     db.commit()
     return channel_title
+
+
+def disconnect_personal_youtube(db: Session, user: User) -> None:
+    delete_user_youtube_token(user.id)
+    user.youtube_channel_title = None
+    db.commit()
 
 
 def fetch_channel_title(creds: Credentials) -> Optional[str]:
@@ -167,11 +163,6 @@ def init_resumable_upload(
     mime_type: str = "video/mp4",
     origin: Optional[str] = None,
 ) -> str:
-    """
-    Initiates a YouTube Data API v3 Resumable Upload session and returns the unique upload URL.
-    Passing `Origin` instructs Google's upload server to attach CORS headers so the teacher's browser
-    can PUT chunks directly to YouTube without routing gigabytes through our backend!
-    """
     url = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
     headers: Dict[str, str] = {
         "Authorization": f"Bearer {creds.token}",
@@ -184,9 +175,9 @@ def init_resumable_upload(
 
     body = {
         "snippet": {
-            "title": title[:100],  # YouTube API strictly enforces max 100 chars on video title
+            "title": title[:100],
             "description": description,
-            "categoryId": "27",  # Education
+            "categoryId": "27",
         },
         "status": {
             "privacyStatus": "unlisted",
@@ -207,11 +198,6 @@ def proxy_chunk_to_youtube(
     content_range: str,
     content_type: str = "video/mp4",
 ) -> Tuple[int, Optional[Dict[str, Any]], Optional[str]]:
-    """
-    Fallback chunk forwarder used automatically when direct browser PUT hits a CORS block
-    (e.g. Desktop OAuth client without Authorized JS Origins). Streams chunk straight to Google.
-    Returns (http_status, completed_json_or_none, range_header_or_none).
-    """
     headers = {
         "Content-Length": str(len(chunk_bytes)),
         "Content-Range": content_range,
@@ -233,11 +219,6 @@ def apply_post_upload_actions(
     course_name: str,
     thumbnail_id: Optional[int],
 ) -> Dict[str, str]:
-    """
-    After video bytes are on YouTube:
-    1) Apply teacher's dynamic Thumbnail (if configured)
-    2) Find or create unlisted Playlist named `course_name` and add video
-    """
     yt = build("youtube", "v3", credentials=creds)
     notes = []
 

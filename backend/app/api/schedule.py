@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -16,8 +16,10 @@ from app.services.schedule_matcher import (
     DAYS_ORDER,
     convert_weekly_slot_tz,
     export_schedule_json,
+    hhmm_to_time,
     import_schedule_json,
     safe_zoneinfo,
+    time_to_hhmm,
 )
 
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
@@ -26,6 +28,7 @@ router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 class SlotPayload(BaseModel):
     day_of_week: str
     start_time: str
+    input_timezone: Optional[str] = None  # e.g. 'Europe/Kyiv' or teacher's local timezone
     duration_minutes: int = Field(default=50, ge=10, le=360)
     course_name: str = Field(..., min_length=1, max_length=255)
     lms_course_id: str = Field(default="", max_length=64)
@@ -45,16 +48,24 @@ def _normalize_day_time(day: str, start_time: str) -> tuple[str, str]:
 
 
 def serialize_slot(s: ScheduleSlot, target_tz: str = "Europe/Kyiv") -> Dict[str, Any]:
-    local_day, local_time = convert_weekly_slot_tz(s.day_of_week, s.start_time, "UTC", target_tz)
+    local_day, local_time = convert_weekly_slot_tz(
+        s.day_of_week_utc,
+        time_to_hhmm(s.start_time_utc),
+        "UTC",
+        target_tz,
+    )
     return {
         "id": s.id,
         "day_of_week": local_day,
         "start_time": local_time,
+        "day_of_week_utc": s.day_of_week_utc,
+        "start_time_utc": time_to_hhmm(s.start_time_utc),
+        "source_timezone": s.source_timezone,
         "duration_minutes": s.duration_minutes,
         "course_name": s.course_name,
         "lms_course_id": s.lms_course_id,
         "thumbnail_id": s.thumbnail_id,
-        "thumbnail_name": s.thumbnail.name if s.thumbnail else (s.thumbnail_name_hint or None),
+        "thumbnail_name": s.thumbnail.name if s.thumbnail else None,
         "color": s.color,
     }
 
@@ -68,13 +79,13 @@ def list_schedule(
     slots = (
         db.query(ScheduleSlot)
         .filter(ScheduleSlot.user_id == user.id)
-        .order_by(ScheduleSlot.start_time.asc())
+        .order_by(ScheduleSlot.start_time_utc.asc())
         .all()
     )
     raw_tz = tz.strip() if tz and tz.strip() else (user.timezone or "Europe/Kyiv")
     tz_obj = safe_zoneinfo(raw_tz, user.timezone or "Europe/Kyiv")
     teacher_tz = getattr(tz_obj, "key", raw_tz)
-    # Distinct courses list for quick manual course override dropdown on Upload page
+
     seen_courses: Dict[str, Dict[str, Any]] = {}
     for s in slots:
         if s.course_name not in seen_courses:
@@ -98,11 +109,13 @@ def upsert_slot(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
-    teacher_tz = user.timezone or "Europe/Kyiv"
-    utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
+    origin_raw = payload.input_timezone or user.timezone or "Europe/Kyiv"
+    origin_tz = getattr(safe_zoneinfo(origin_raw, user.timezone or "Europe/Kyiv"), "key", "Europe/Kyiv")
+
+    utc_day, utc_hhmm = convert_weekly_slot_tz(day, norm_time, origin_tz, "UTC")
+    utc_time_obj = hhmm_to_time(utc_hhmm)
 
     thumb_id = payload.thumbnail_id
-    thumb_hint = ""
     if thumb_id is not None:
         thumb = (
             db.query(Thumbnail)
@@ -114,15 +127,13 @@ def upsert_slot(
         )
         if not thumb:
             thumb_id = None
-        else:
-            thumb_hint = thumb.name
 
     existing = (
         db.query(ScheduleSlot)
         .filter(
             ScheduleSlot.user_id == user.id,
-            ScheduleSlot.day_of_week == utc_day,
-            ScheduleSlot.start_time == utc_time,
+            ScheduleSlot.day_of_week_utc == utc_day,
+            ScheduleSlot.start_time_utc == utc_time_obj,
         )
         .first()
     )
@@ -131,26 +142,26 @@ def upsert_slot(
         existing.lms_course_id = payload.lms_course_id.strip()
         existing.duration_minutes = payload.duration_minutes
         existing.thumbnail_id = thumb_id
-        existing.thumbnail_name_hint = thumb_hint
+        existing.source_timezone = origin_tz
         existing.color = payload.color
         slot = existing
     else:
         slot = ScheduleSlot(
             user_id=user.id,
-            day_of_week=utc_day,
-            start_time=utc_time,
+            day_of_week_utc=utc_day,
+            start_time_utc=utc_time_obj,
+            source_timezone=origin_tz,
             duration_minutes=payload.duration_minutes,
             course_name=payload.course_name.strip(),
             lms_course_id=payload.lms_course_id.strip(),
             thumbnail_id=thumb_id,
-            thumbnail_name_hint=thumb_hint,
             color=payload.color,
         )
         db.add(slot)
 
     db.commit()
     db.refresh(slot)
-    return {"slot": serialize_slot(slot, teacher_tz)}
+    return {"slot": serialize_slot(slot, user.timezone or "Europe/Kyiv")}
 
 
 @router.put("/{slot_id}")
@@ -165,17 +176,19 @@ def update_slot(
         raise HTTPException(status_code=404, detail="Урок у розкладі не знайдено")
 
     day, norm_time = _normalize_day_time(payload.day_of_week, payload.start_time)
-    teacher_tz = user.timezone or "Europe/Kyiv"
-    utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
+    origin_raw = payload.input_timezone or user.timezone or "Europe/Kyiv"
+    origin_tz = getattr(safe_zoneinfo(origin_raw, user.timezone or "Europe/Kyiv"), "key", "Europe/Kyiv")
 
-    # Check collision if moved to another slot
-    if utc_day != slot.day_of_week or utc_time != slot.start_time:
+    utc_day, utc_hhmm = convert_weekly_slot_tz(day, norm_time, origin_tz, "UTC")
+    utc_time_obj = hhmm_to_time(utc_hhmm)
+
+    if utc_day != slot.day_of_week_utc or utc_time_obj != slot.start_time_utc:
         conflict = (
             db.query(ScheduleSlot)
             .filter(
                 ScheduleSlot.user_id == user.id,
-                ScheduleSlot.day_of_week == utc_day,
-                ScheduleSlot.start_time == utc_time,
+                ScheduleSlot.day_of_week_utc == utc_day,
+                ScheduleSlot.start_time_utc == utc_time_obj,
                 ScheduleSlot.id != slot.id,
             )
             .first()
@@ -185,7 +198,6 @@ def update_slot(
             db.flush()
 
     thumb_id = payload.thumbnail_id
-    thumb_hint = slot.thumbnail_name_hint
     if thumb_id is not None:
         thumb = (
             db.query(Thumbnail)
@@ -195,25 +207,21 @@ def update_slot(
             )
             .first()
         )
-        if thumb:
-            thumb_hint = thumb.name
-        else:
+        if not thumb:
             thumb_id = None
-    else:
-        thumb_hint = ""
 
-    slot.day_of_week = utc_day
-    slot.start_time = utc_time
+    slot.day_of_week_utc = utc_day
+    slot.start_time_utc = utc_time_obj
+    slot.source_timezone = origin_tz
     slot.duration_minutes = payload.duration_minutes
     slot.course_name = payload.course_name.strip()
     slot.lms_course_id = payload.lms_course_id.strip()
     slot.thumbnail_id = thumb_id
-    slot.thumbnail_name_hint = thumb_hint
     slot.color = payload.color
 
     db.commit()
     db.refresh(slot)
-    return {"slot": serialize_slot(slot, teacher_tz)}
+    return {"slot": serialize_slot(slot, user.timezone or "Europe/Kyiv")}
 
 
 @router.delete("/{slot_id}")
@@ -234,6 +242,7 @@ def delete_slot(
 async def import_schedule_endpoint(
     file: UploadFile = File(...),
     replace: bool = Query(default=False),
+    timezone: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -245,7 +254,13 @@ async def import_schedule_endpoint(
     if not isinstance(raw, dict):
         raise HTTPException(status_code=400, detail="Очікується словник розкладу по днях тижня")
 
-    imported_count = import_schedule_json(db, user, raw, replace_existing=replace)
+    imported_count = import_schedule_json(
+        db,
+        user,
+        raw,
+        replace_existing=replace,
+        source_timezone=timezone,
+    )
     return {"imported": imported_count}
 
 

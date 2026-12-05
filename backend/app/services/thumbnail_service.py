@@ -11,7 +11,7 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entities import ScheduleSlot, Thumbnail, User
+from app.models.entities import Thumbnail, User
 
 YOUTUBE_MAX_THUMBNAIL_BYTES = 1_950_000  # Keep safely under YouTube's strict 2 MB (2,097,152 B) limit
 MAX_DIMENSION = 1920
@@ -109,17 +109,6 @@ def process_and_store_thumbnail(
             was_compressed=was_compressed,
         )
         db.add(thumb)
-
-    db.flush()
-
-    # Auto-link any schedule slots of this teacher that had this filename as a hint!
-    stem_lower = Path(display_name).stem.lower()
-    slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
-    for slot in slots:
-        if slot.thumbnail_id is None and slot.thumbnail_name_hint:
-            hint = os.path.basename(slot.thumbnail_name_hint).strip()
-            if hint.lower() == display_name.lower() or Path(hint).stem.lower() == stem_lower:
-                slot.thumbnail_id = thumb.id
 
     db.commit()
     db.refresh(thumb)

@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    Time,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
+from app.core.secret_store import decrypt_str, encrypt_str
 
 
 def utcnow() -> datetime:
@@ -19,34 +30,38 @@ class User(Base):
     name = Column(String(255), nullable=False)
     password_hash = Column(String(255), nullable=False)
 
-    # Ready for v2 Admin integration without breaking schema
+    # 'teacher' | 'admin' | 'superadmin'
     role = Column(String(32), default="teacher", nullable=False)
 
-    # Timezone configured by teacher for schedule & recordings
+    # Active display & recording timezone for this teacher
     timezone = Column(String(64), default="Europe/Kyiv", nullable=False)
 
-    # Per-teacher SendPulse LMS settings
-    lms_school_id = Column(String(64), default="", nullable=False)
-    lms_token = Column(Text, default="", nullable=False)
+    # Per-teacher SendPulse LMS token (encrypted at rest via Fernet)
+    lms_token_encrypted = Column(Text, default="", nullable=False)
     lms_token_updated_at = Column(DateTime(timezone=True), nullable=True)
     lms_last_api_ok = Column(Boolean, nullable=True)
     lms_last_checked_at = Column(DateTime(timezone=True), nullable=True)
     lms_last_error = Column(String(512), default="", nullable=False)
 
-    # Per-teacher YouTube OAuth settings (with fallback to shared school channel if empty)
-    youtube_client_secret_json = Column(Text, nullable=True)
-    youtube_token_json = Column(Text, nullable=True)
+    # Non-sensitive display metadata only (actual OAuth secrets/tokens live in encrypted secret_store)
     youtube_channel_title = Column(String(255), nullable=True)
 
-    # Placeholder for v2 Google Calendar integration (filtering school@example.com invites)
+    # Placeholder for v2 Google Calendar integration
     google_calendar_sync_enabled = Column(Boolean, default=False, nullable=False)
-    schedule_utc_migrated = Column(Boolean, default=True, nullable=False)
 
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     thumbnails = relationship("Thumbnail", back_populates="user", cascade="all, delete-orphan")
     schedule_slots = relationship("ScheduleSlot", back_populates="user", cascade="all, delete-orphan")
     upload_records = relationship("UploadRecord", back_populates="user", cascade="all, delete-orphan")
+
+    @property
+    def lms_token(self) -> str:
+        return decrypt_str(self.lms_token_encrypted or "")
+
+    @lms_token.setter
+    def lms_token(self, plaintext: str) -> None:
+        self.lms_token_encrypted = encrypt_str(plaintext or "")
 
 
 class SchoolSettings(Base):
@@ -55,6 +70,7 @@ class SchoolSettings(Base):
 
     id = Column(Integer, primary_key=True, default=1)
     lms_school_id = Column(String(64), default="", nullable=False)
+    shared_youtube_channel_title = Column(String(255), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     updated_by_user_id = Column(Integer, nullable=True)
 
@@ -80,19 +96,26 @@ class Thumbnail(Base):
 
 class ScheduleSlot(Base):
     __tablename__ = "schedule_slots"
-    __table_args__ = (UniqueConstraint("user_id", "day_of_week", "start_time", name="uq_user_day_time"),)
+    __table_args__ = (UniqueConstraint("user_id", "day_of_week_utc", "start_time_utc", name="uq_user_day_time_utc"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    day_of_week = Column(String(16), nullable=False)  # Monday .. Sunday
-    start_time = Column(String(8), nullable=False)    # HH:MM
+
+    # Stored strictly in UTC using proper SQL TIME type
+    day_of_week_utc = Column(String(16), nullable=False)  # Monday .. Sunday (in UTC)
+    start_time_utc = Column(Time, nullable=False)         # SQL TIME in UTC (e.g. 15:00:00)
+
+    # Reference timezone in which the slot was defined (e.g. 'Europe/Kyiv' for school/GCal or teacher's TZ)
+    source_timezone = Column(String(64), nullable=False, default="Europe/Kyiv")
+
     duration_minutes = Column(Integer, nullable=False, default=50)
     course_name = Column(String(255), nullable=False)
     lms_course_id = Column(String(64), nullable=False, default="")
+
+    # Pure relational FK to thumbnails(id) — no duplicated filename column
     thumbnail_id = Column(Integer, ForeignKey("thumbnails.id", ondelete="SET NULL"), nullable=True)
-    thumbnail_name_hint = Column(String(255), nullable=False, default="")
+
     color = Column(String(32), nullable=False, default="#3b82f6")
-    # Ready for v2 Google Calendar recurringEventId linkage
     external_event_series_id = Column(String(255), nullable=True)
 
     user = relationship("User", back_populates="schedule_slots")

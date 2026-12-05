@@ -10,12 +10,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.secret_store import (
+    get_user_youtube_token,
+    save_google_client_secret,
+    save_shared_youtube_token,
+    save_user_youtube_token,
+)
 from app.core.security import get_current_user, is_admin, require_admin, require_superadmin
 from app.models.entities import User
+from app.services.lms_service import get_school_settings
 from app.services.youtube_service import (
-    _shared_secret_path,
-    _shared_token_path,
     build_oauth_authorization_url,
+    disconnect_personal_youtube,
     exchange_oauth_code,
     fetch_channel_title,
     get_valid_youtube_credentials,
@@ -36,7 +42,6 @@ def youtube_status(
 @router.post("/client-secret")
 async def upload_client_secret(
     file: UploadFile = File(...),
-    shared: bool = Query(default=True),
     user: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -52,11 +57,7 @@ async def upload_client_secret(
             detail="Невірний формат client_secret.json (відсутній об'єкт 'web' або 'installed')",
         )
 
-    if shared:
-        _shared_secret_path().write_text(json.dumps(parsed), encoding="utf-8")
-    else:
-        user.youtube_client_secret_json = json.dumps(parsed)
-        db.commit()
+    save_google_client_secret(parsed)
     return inspect_youtube_status(db, user)
 
 
@@ -67,9 +68,10 @@ async def upload_existing_token_file(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Allows importing an existing token.json (personal or shared school channel) in 1 click."""
+    """Allows importing an existing token.json into encrypted secret storage (never in SQL DB)."""
     if shared and not is_admin(user):
         raise HTTPException(status_code=403, detail="Лише адміністратор може оновлювати спільний канал школи")
+
     raw_str = (await file.read()).decode("utf-8", errors="replace")
     try:
         parsed = json.loads(raw_str)
@@ -80,16 +82,19 @@ async def upload_existing_token_file(
         raise HTTPException(status_code=400, detail="Файл не схожий на OAuth token.json")
 
     if shared:
-        _shared_token_path().write_text(json.dumps(parsed), encoding="utf-8")
+        save_shared_youtube_token(parsed)
     else:
-        user.youtube_token_json = json.dumps(parsed)
-        db.commit()
+        save_user_youtube_token(user.id, parsed)
 
-    creds, _ = get_valid_youtube_credentials(db, user)
+    creds, src = get_valid_youtube_credentials(db, user)
     if creds:
         title = fetch_channel_title(creds)
-        if title and not shared:
-            user.youtube_channel_title = title
+        if title:
+            if src == "shared" or shared:
+                ss = get_school_settings(db)
+                ss.shared_youtube_channel_title = title
+            else:
+                user.youtube_channel_title = title
             db.commit()
 
     return inspect_youtube_status(db, user)
@@ -109,7 +114,7 @@ def start_youtube_oauth(
         algorithm=settings.JWT_ALGORITHM,
     )
     try:
-        auth_url = build_oauth_authorization_url(user, redirect_uri=redirect_uri, state=state)
+        auth_url = build_oauth_authorization_url(redirect_uri=redirect_uri, state=state)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
@@ -146,13 +151,16 @@ def share_current_youtube_to_school(
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Promotes the current user's YouTube credentials to the shared school channel."""
-    if not user.youtube_token_json:
+    """Promotes the current admin's YouTube token to the encrypted shared school channel."""
+    personal_tok = get_user_youtube_token(user.id)
+    if not personal_tok:
         raise HTTPException(status_code=400, detail="Спочатку підключіть або імпортуйте YouTube-токен")
 
-    if user.youtube_client_secret_json:
-        _shared_secret_path().write_text(user.youtube_client_secret_json, encoding="utf-8")
-    _shared_token_path().write_text(user.youtube_token_json, encoding="utf-8")
+    save_shared_youtube_token(personal_tok)
+    if user.youtube_channel_title:
+        ss = get_school_settings(db)
+        ss.shared_youtube_channel_title = user.youtube_channel_title
+        db.commit()
     return inspect_youtube_status(db, user)
 
 
@@ -161,7 +169,5 @@ def disconnect_youtube(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    user.youtube_token_json = None
-    user.youtube_channel_title = None
-    db.commit()
+    disconnect_personal_youtube(db, user)
     return inspect_youtube_status(db, user)

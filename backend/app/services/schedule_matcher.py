@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -22,6 +22,15 @@ def safe_zoneinfo(tz_name: str, fallback: str = "Europe/Kyiv") -> ZoneInfo:
         return ZoneInfo(fallback)
 
 
+def time_to_hhmm(t: time) -> str:
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
+def hhmm_to_time(hhmm: str) -> time:
+    h, m = map(int, hhmm.strip().split(":")[:2])
+    return time(hour=h, minute=m, second=0)
+
+
 def convert_weekly_slot_tz(
     day_of_week: str,
     hhmm: str,
@@ -35,7 +44,7 @@ def convert_weekly_slot_tz(
     if day_of_week not in DAYS_ORDER:
         return day_of_week, hhmm
     try:
-        h, m = map(int, hhmm.split(":"))
+        h, m = map(int, hhmm.split(":")[:2])
     except Exception:
         return day_of_week, hhmm
 
@@ -72,19 +81,16 @@ def match_datetime_to_slot(
     slots: List[ScheduleSlot],
     slot_tz_name: str = "UTC",
 ) -> Optional[ScheduleSlot]:
-    sched_dt = rec_dt.astimezone(safe_zoneinfo(slot_tz_name))
-    day_name = sched_dt.strftime("%A")
-    v_min = sched_dt.hour * 60 + sched_dt.minute
+    utc_dt = rec_dt.astimezone(safe_zoneinfo(slot_tz_name))
+    day_name = utc_dt.strftime("%A")
+    v_min = utc_dt.hour * 60 + utc_dt.minute
 
     day_slots: List[Tuple[int, ScheduleSlot]] = []
     for s in slots:
-        if s.day_of_week != day_name:
+        if s.day_of_week_utc != day_name:
             continue
-        try:
-            h, m = map(int, s.start_time.split(":"))
-            day_slots.append((h * 60 + m, s))
-        except Exception:
-            continue
+        t_obj = s.start_time_utc
+        day_slots.append((t_obj.hour * 60 + t_obj.minute, s))
 
     day_slots.sort(key=lambda x: x[0])
 
@@ -111,7 +117,7 @@ def preview_scanned_folders(
 ) -> List[Dict[str, Any]]:
     """
     Given folder metadata scanned in the teacher's browser (no video bytes sent!),
-    match against teacher's schedule, compute Ч1/Ч2 multi-part suffixes, and check upload history.
+    match against teacher's UTC schedule slots, compute Ч1/Ч2 suffixes, and check upload history.
     """
     slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
     existing_records = (
@@ -126,8 +132,6 @@ def preview_scanned_folders(
             existing_by_folder[r.folder_name] = r
 
     schedule_tz = user.timezone or "Europe/Kyiv"
-
-    # Sort chronologically by folder name
     sorted_items = sorted(items, key=lambda x: x.get("folder_name", ""))
 
     parsed_entries: List[Dict[str, Any]] = []
@@ -226,7 +230,13 @@ def preview_scanned_folders(
     return results
 
 
-def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], replace_existing: bool = False) -> int:
+def import_schedule_json(
+    db: Session,
+    user: User,
+    raw_schedule: Dict[str, Any],
+    replace_existing: bool = False,
+    source_timezone: Optional[str] = None,
+) -> int:
     if replace_existing:
         db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
         db.flush()
@@ -239,8 +249,9 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
     thumb_by_name = {t.name.lower(): t for t in thumbs}
     thumb_by_stem = {Path(t.name).stem.lower(): t for t in thumbs}
 
-    teacher_tz = user.timezone or "Europe/Kyiv"
+    origin_tz = getattr(safe_zoneinfo(source_timezone or user.timezone or "Europe/Kyiv"), "key", "Europe/Kyiv")
     count = 0
+
     for day, day_map in raw_schedule.items():
         if day not in DAYS_ORDER or not isinstance(day_map, dict):
             continue
@@ -250,21 +261,21 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
             parts = str(time_str).strip().split(":")
             norm_time = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
 
-            # Store slot in UTC in DB
-            utc_day, utc_time = convert_weekly_slot_tz(day, norm_time, teacher_tz, "UTC")
+            utc_day, utc_hhmm = convert_weekly_slot_tz(day, norm_time, origin_tz, "UTC")
+            utc_time_obj = hhmm_to_time(utc_hhmm)
 
             if isinstance(val, str):
                 c_name = val.strip()
                 lms_id = ""
                 duration = 50
                 color = "#3b82f6"
-                t_hint = ""
+                t_name = ""
             elif isinstance(val, dict):
                 c_name = str(val.get("name", "")).strip()
                 lms_id = str(val.get("lms_course_id", "") or "").strip()
                 duration = int(val.get("duration", 50) or 50)
                 color = str(val.get("color") or "#3b82f6")
-                t_hint = os.path.basename(str(val.get("thumbnail") or "").strip())
+                t_name = os.path.basename(str(val.get("thumbnail") or "").strip())
             else:
                 continue
 
@@ -272,15 +283,15 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
                 continue
 
             matched_thumb = None
-            if t_hint:
-                matched_thumb = thumb_by_name.get(t_hint.lower()) or thumb_by_stem.get(Path(t_hint).stem.lower())
+            if t_name:
+                matched_thumb = thumb_by_name.get(t_name.lower()) or thumb_by_stem.get(Path(t_name).stem.lower())
 
             existing = (
                 db.query(ScheduleSlot)
                 .filter(
                     ScheduleSlot.user_id == user.id,
-                    ScheduleSlot.day_of_week == utc_day,
-                    ScheduleSlot.start_time == utc_time,
+                    ScheduleSlot.day_of_week_utc == utc_day,
+                    ScheduleSlot.start_time_utc == utc_time_obj,
                 )
                 .first()
             )
@@ -289,19 +300,20 @@ def import_schedule_json(db: Session, user: User, raw_schedule: Dict[str, Any], 
                 existing.lms_course_id = lms_id
                 existing.duration_minutes = duration
                 existing.color = color
-                existing.thumbnail_name_hint = t_hint
-                existing.thumbnail_id = matched_thumb.id if matched_thumb else existing.thumbnail_id
+                existing.source_timezone = origin_tz
+                if matched_thumb:
+                    existing.thumbnail_id = matched_thumb.id
             else:
                 db.add(
                     ScheduleSlot(
                         user_id=user.id,
-                        day_of_week=utc_day,
-                        start_time=utc_time,
+                        day_of_week_utc=utc_day,
+                        start_time_utc=utc_time_obj,
+                        source_timezone=origin_tz,
                         duration_minutes=duration,
                         course_name=c_name,
                         lms_course_id=lms_id,
                         thumbnail_id=matched_thumb.id if matched_thumb else None,
-                        thumbnail_name_hint=t_hint,
                         color=color,
                     )
                 )
@@ -315,15 +327,20 @@ def export_schedule_json(db: Session, user: User) -> Dict[str, Any]:
     slots = (
         db.query(ScheduleSlot)
         .filter(ScheduleSlot.user_id == user.id)
-        .order_by(ScheduleSlot.start_time.asc())
+        .order_by(ScheduleSlot.start_time_utc.asc())
         .all()
     )
     teacher_tz = user.timezone or "Europe/Kyiv"
     out: Dict[str, Any] = {}
     for s in slots:
-        local_day, local_time = convert_weekly_slot_tz(s.day_of_week, s.start_time, "UTC", teacher_tz)
+        local_day, local_time = convert_weekly_slot_tz(
+            s.day_of_week_utc,
+            time_to_hhmm(s.start_time_utc),
+            "UTC",
+            teacher_tz,
+        )
         day_dict = out.setdefault(local_day, {})
-        thumb_name = s.thumbnail.name if s.thumbnail else (s.thumbnail_name_hint or "")
+        thumb_name = s.thumbnail.name if s.thumbnail else ""
         day_dict[local_time] = {
             "name": s.course_name,
             "thumbnail": thumb_name,
