@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { HeaderBar, type NavTabKey } from './components/HeaderBar';
+import { LmsTokenImportDialog } from './components/LmsTokenImportDialog';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
+import {
+  clearPendingLmsToken,
+  consumeLmsTokenFromHash,
+  popPendingLmsToken,
+  stashPendingLmsToken,
+} from './lib/lmsBookmarklet';
 import type { LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -17,6 +24,29 @@ export const App: React.FC = () => {
     return params.get('youtube') ? 'settings' : 'upload';
   });
   const [activeTimezone, setActiveTimezone] = useState<string>('Europe/Kyiv');
+  // Token delivered by the "Токен → VideoITK" bookmarklet (#lms_token=...), awaiting confirmation
+  const [importedLmsToken, setImportedLmsToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    const capture = () => {
+      const tok = consumeLmsTokenFromHash();
+      if (tok) {
+        stashPendingLmsToken(tok); // survives the login screen if the teacher isn't signed in yet
+        setImportedLmsToken(tok);
+      }
+    };
+    capture();
+    // The bookmarklet reuses an already open VideoITK tab: then only the #hash changes, no reload
+    window.addEventListener('hashchange', capture);
+    return () => window.removeEventListener('hashchange', capture);
+  }, []);
+
+  useEffect(() => {
+    if (user && !importedLmsToken) {
+      const pending = popPendingLmsToken();
+      if (pending) setImportedLmsToken(pending);
+    }
+  }, [user, importedLmsToken]);
 
   // Result of the Google OAuth redirect (?youtube=connected|error): tell the user, then clean the URL
   useEffect(() => {
@@ -55,6 +85,7 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    clearPendingLmsToken();
     setStoredToken(null);
     setUser(null);
   };
@@ -131,6 +162,17 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      {importedLmsToken && (
+        <LmsTokenImportDialog
+          token={importedLmsToken}
+          onDone={(health) => {
+            clearPendingLmsToken();
+            setImportedLmsToken(null);
+            if (health) handleUpdateLmsHealth(health);
+          }}
+        />
+      )}
     </div>
   );
 };

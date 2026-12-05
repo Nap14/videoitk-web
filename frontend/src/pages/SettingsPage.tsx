@@ -15,6 +15,7 @@ import {
 import { apiFetch, getStoredToken } from '../lib/api';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import { InvitesCard } from '../components/InvitesCard';
+import { LmsBookmarkletHelp } from '../components/LmsBookmarkletHelp';
 import type { LmsHealth, UserProfile, YoutubeStatus } from '../lib/types';
 
 interface SettingsPageProps {
@@ -293,6 +294,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </div>
             </form>
+            <div className="mt-3">
+              <LmsBookmarkletHelp />
+            </div>
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5 pt-2">

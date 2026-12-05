@@ -27,6 +27,7 @@ import {
   POPULAR_TIMEZONES,
 } from '../lib/timezones';
 import type { LmsHealth, UserProfile } from '../lib/types';
+import { LmsBookmarkletHelp } from './LmsBookmarkletHelp';
 
 export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings';
 
@@ -607,6 +608,7 @@ const LmsTokenModal: React.FC<{
 
             {showHelp && (
               <div className="mb-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300 space-y-1">
+                <p className="text-amber-200">Простіше: налаштуйте закладку нижче — тоді копіювати нічого не треба.</p>
                 <p>1. Увійдіть у свій кабінет SendPulse (через Google-акаунт) у вкладці курсів.</p>
                 <p>2. Натисніть <code>F12</code> (або Inspect → вкладка <b>Network / Мережа</b>).</p>
                 <p>
@@ -637,6 +639,8 @@ const LmsTokenModal: React.FC<{
               </button>
             </div>
           </div>
+
+          <LmsBookmarkletHelp defaultOpen={!localHealth.has_token} />
 
           {error && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
