@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.65"/>
+      <stop offset="65%" stop-color="#1E1B4B" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </radialGradient>
+    <mask id="play-cutout">
+      <rect width="64" height="64" fill="black"/>
+      <!-- Rounded Play Triangle -->
+      <path d="M18 15.8C18 12.6 21.5 10.6 24.3 12.2L50.8 27.6C53.5 29.2 53.5 33.1 50.8 34.7L24.3 50.1C21.5 51.7 18 49.7 18 46.5V15.8Z" fill="white"/>
+      <!-- Negative-space upward upload arrow -->
+      <path d="M30.5 27L22.5 37H27.5V52H33.5V37H38.5L30.5 27Z" fill="black"/>
+      <!-- Cutout halo around 4-point spark -->
+      <path d="M42.5 14L45.4 21.6L53 24.5L45.4 27.4L42.5 35L39.6 27.4L32 24.5L39.6 21.6L42.5 14Z" fill="black" stroke="black" stroke-width="3" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#0F172A"/>
+  <rect width="64" height="64" rx="15" fill="url(#glow)"/>
+  <rect width="64" height="64" fill="#FFFFFF" mask="url(#play-cutout)"/>
+  <!-- Bright Indigo 4-Point Automation Spark -->
+  <path d="M42.5 15.5L44.9 22.1L51.5 24.5L44.9 26.9L42.5 33.5L40.1 26.9L33.5 24.5L40.1 22.1L42.5 15.5Z" fill="#6366F1"/>
+</svg>
