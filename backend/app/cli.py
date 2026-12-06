@@ -6,6 +6,7 @@ Admin CLI (run from the backend/ folder, or inside the Docker container):
   python -m app.cli reset-password --email t@school.ua
   python -m app.cli create-invite [--email t@school.ua] [--days 7] [--base-url https://video.school.ua]
   python -m app.cli list-users
+  python -m app.cli copy-from-sqlite --source /path/to/videoitk.db   (SQLite -> configured Postgres)
 
 Docker:  docker compose exec backend python -m app.cli create-user --email ... --name ...
 """
@@ -95,6 +96,61 @@ def cmd_list_users(_: argparse.Namespace) -> None:
             print(f"{u.id:>4}  {u.role:<10}  {u.email:<40}  {u.name}")
 
 
+def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
+    """Copies every row from an existing SQLite database into the configured (empty) database,
+    e.g. when moving from SQLite to PostgreSQL. Both must be at the same migration revision."""
+    from pathlib import Path
+
+    from sqlalchemy import create_engine, func, inspect, select, text
+
+    from app.core.config import settings
+    from app.core.database import engine as target
+    from app.models.entities import Base
+
+    src_path = Path(a.source).expanduser().resolve()
+    if not src_path.is_file():
+        sys.exit(f"Файл не знайдено: {src_path}")
+    if settings.is_sqlite:
+        sys.exit("Ціль — теж SQLite. Задайте DATABASE_URL (PostgreSQL) у .env і запустіть знову.")
+    source = create_engine(f"sqlite:///{src_path}")
+
+    def revision(eng) -> str | None:  # type: ignore[no-untyped-def]
+        if "alembic_version" not in inspect(eng).get_table_names():
+            return None
+        with eng.connect() as c:
+            return c.execute(text("SELECT version_num FROM alembic_version")).scalar()
+
+    src_rev, dst_rev = revision(source), revision(target)
+    if src_rev != dst_rev:
+        sys.exit(
+            f"Різні версії схеми: SQLite={src_rev}, ціль={dst_rev}. "
+            "Спершу запустіть застосунок локально на новому коді (він оновить SQLite), потім повторіть."
+        )
+
+    tables = Base.metadata.sorted_tables  # parents before children (FK order)
+    with target.connect() as c:
+        busy = [t.name for t in tables if c.execute(select(func.count()).select_from(t)).scalar()]
+    if busy:
+        sys.exit(f"Цільова база не порожня (таблиці: {', '.join(busy)}). Копіювати можна лише в порожню.")
+
+    with source.connect() as src, target.begin() as dst:
+        for t in tables:
+            rows = [dict(r._mapping) for r in src.execute(select(t))]
+            if rows:
+                dst.execute(t.insert(), rows)
+            print(f"  {t.name:<18} {len(rows)}")
+        # Postgres sequences must continue after the copied ids
+        if target.dialect.name == "postgresql":
+            for t in tables:
+                if "id" in t.c:
+                    dst.execute(text(
+                        f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "
+                        f"COALESCE((SELECT MAX(id) FROM {t.name}), 1), "
+                        f"(SELECT MAX(id) FROM {t.name}) IS NOT NULL)"
+                    ))
+    print("✅ Дані скопійовано")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="python -m app.cli", description="VideoITK admin CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -124,6 +180,10 @@ def main() -> None:
     i.set_defaults(fn=cmd_create_invite)
 
     sub.add_parser("list-users").set_defaults(fn=cmd_list_users)
+
+    cp = sub.add_parser("copy-from-sqlite", help="Скопіювати всі дані з SQLite у налаштовану (порожню) базу")
+    cp.add_argument("--source", required=True, help="Шлях до videoitk.db")
+    cp.set_defaults(fn=cmd_copy_from_sqlite)
 
     args = p.parse_args()
     run_migrations()

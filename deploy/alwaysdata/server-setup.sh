@@ -38,6 +38,10 @@ FRONTEND_DIST=$APP/frontend/dist
 PUBLIC_BASE_URL=https://$DOMAIN
 CORS_ORIGINS=https://$DOMAIN
 
+# База: порожньо = SQLite у DATA_DIR. Для PostgreSQL alwaysdata (див. README, крок 6):
+# DATABASE_URL=postgresql+psycopg2://ACCOUNT_videoitk:ПАРОЛЬ@postgresql-ACCOUNT.alwaysdata.net:5432/ACCOUNT_videoitk
+DATABASE_URL=
+
 # Ключі: порожньо = згенеруються один раз у data/secrets (потрапляють у бекап).
 JWT_SECRET=
 SECRET_ENCRYPTION_KEY=

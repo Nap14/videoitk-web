@@ -1,67 +1,106 @@
-# Деплой VideoITK на alwaysdata (безкоштовно, без картки)
+# Деплой VideoITK на alwaysdata: детальна інструкція
 
-Результат: `https://<акаунт>.alwaysdata.net` з HTTPS, дані зберігаються на диску,
-щоденний бекап.
+Результат: сайт `https://ACCOUNT.alwaysdata.net` з HTTPS, ваші дані перенесені з Mac,
+щоденний бекап. Безкоштовний тариф, без картки.
 
-Як це влаштовано на безкоштовному тарифі (1 ГБ диска, 256 МБ RAM): **один процес
-FastAPI/Uvicorn** віддає і `/api`, і зібраний фронтенд; база SQLite. HTTPS дає сам
-alwaysdata. Docker тут не використовується.
+**Скрізь нижче замість `ACCOUNT` підставляйте ім'я свого акаунта alwaysdata**
+(наприклад, якщо акаунт `videoitk`, то сайт `https://videoitk.alwaysdata.net`,
+SSH `videoitk@ssh-videoitk.alwaysdata.net`).
+
+Час: ~1 година.
+
+---
+
+## Як це влаштовано
+
+```
+Браузер ──HTTPS──► alwaysdata ──► Uvicorn (FastAPI) ──► база
+                                   ├─ /api/...  → бекенд
+                                   └─ все інше  → зібраний фронтенд (frontend/dist)
+```
+
+- **Фронтенд + бекенд = один процес.** Фронтенд — це лише готові статичні файли, які
+  бекенд віддає сам. Так не потрібні окремий домен для API, CORS і nginx.
+- **База:** SQLite (файл, за замовчуванням) або PostgreSQL від alwaysdata (крок 6, за бажанням).
+- **Дані на диску** (`~/videoitk/data`): обкладинки, ключі шифрування, зашифровані токени
+  YouTube, файл SQLite.
 
 | Що | Де на сервері |
 |---|---|
 | Код (з GitHub) | `~/videoitk/app` |
-| Налаштування | `~/videoitk/app/.env` |
-| Дані (база, обкладинки, ключі) | `~/videoitk/data` |
+| Налаштування (секрети) | `~/videoitk/app/.env` |
+| Дані | `~/videoitk/data` |
 | Бекапи | `~/videoitk/backups` |
 
-Пам'ять: застосунок займає ~110 МБ. Диск: ~250 МБ Python-залежності + дані.
-
-> Назви пунктів панелі alwaysdata нижче можуть трохи відрізнятися. Якщо щось не
-> збігається, надішліть скріншот.
+Ресурси: застосунок займає ~110 МБ RAM із 256 МБ; диск ~250 МБ (Python-бібліотеки) + дані.
 
 ---
 
-## Крок 1. Реєстрація
+## Крок 1. Реєстрація на alwaysdata
 
-1. <https://www.alwaysdata.com/en/register/>: зареєструйтесь (можна через Google).
-2. Тариф **Free** (0 €), тип **Individual**, а не Company. Картка не потрібна.
-   Якщо форма показує суму (наприклад, «6€ / 1 month»), це платний тариф: поверніться і виберіть Free.
-3. Ім'я акаунта (**account**) стане адресою сайту: `account.alwaysdata.net`.
-   Далі в інструкції замість `ACCOUNT` підставляйте своє.
+1. Відкрийте <https://www.alwaysdata.com/en/register/>, зареєструйтесь (email+пароль або Google).
+2. При створенні акаунта:
+   - **Plan: Free** (0 €). Якщо бачите суму, наприклад «6€ HT / 1 month», це платний
+     тариф: поверніться й виберіть Free.
+   - **Type: Individual** (не Company).
+   - Ім'я, адреса, країна: ваші справжні дані (для безкоштовного тарифу без оплати).
+   - **Account name** = майбутня адреса сайту. Коротко й латиницею, напр. `videoitk`.
+3. Після входу ви в панелі <https://admin.alwaysdata.com>.
 
-## Крок 2. SSH-доступ
+✅ Перевірка: у панелі зліва є розділи **Web**, **Databases**, **Remote access**, **Environment**.
 
-1. Панель → **Remote access → SSH** → відкрийте користувача `ACCOUNT` → увімкніть
-   **password login** (вхід за паролем) і задайте пароль.
-2. Перевірте на Mac:
+## Крок 2. Увімкнути SSH
+
+SSH потрібен, щоб скрипт із вашого Mac міг встановити застосунок на сервер.
+
+1. Панель → **Remote access → SSH**.
+2. Відкрийте користувача `ACCOUNT` (✏️) → увімкніть вхід за паролем
+   (*password login*) і задайте пароль → Submit.
+3. На Mac у терміналі:
    ```bash
    ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net
-   exit
    ```
-3. (Рекомендовано) Вхід без пароля:
+   Перший раз спитає «Are you sure you want to continue connecting?» → `yes`, потім пароль.
+   Має з'явитися командний рядок сервера. Вийти: `exit`.
+4. (Рекомендовано) щоб не вводити пароль щоразу:
    ```bash
+   ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519      # Enter на всі питання
    ssh-copy-id ACCOUNT@ssh-ACCOUNT.alwaysdata.net
    ```
 
-Якщо сервер скаже, що потрібен Python 3.12+: панель → **Environment → Python** →
-версія **3.12** (або новіша).
+**Версія Python.** Панель → **Environment → Python** → виберіть **3.12** (або новішу) → Submit.
 
-## Крок 3. Google OAuth (у проєкті школи)
+## Крок 3. Google OAuth-клієнт для сайту (у проєкті школи)
 
-Google Cloud Console школи → *APIs & Services*:
+Тут ви отримаєте два значення для `.env`: **Client ID** і **Client secret**.
 
-1. **Credentials → Create credentials → OAuth client ID → Web application**:
-   - *Authorized JavaScript origins*: `https://ACCOUNT.alwaysdata.net`
-   - *Authorized redirect URIs*: `https://ACCOUNT.alwaysdata.net/api/youtube/oauth/callback`
-   - Збережіть **Client ID** і **Client secret**.
-2. **OAuth consent screen / Audience → Publish app (In production)**.
-   У режимі *Testing* токени YouTube живуть лише 7 днів.
+> **А як же `client_secret.json`?** Цей файл — просто обгортка над тими самими двома
+> значеннями (`client_id` і `client_secret`). Є два рівноцінні способи передати їх застосунку:
+> 1. **Через `.env`** (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`), як у цій інструкції.
+> 2. **Завантажити `client_secret.json` на сайті**: Налаштування → картка суперадміна →
+>    завантаження client_secret. Він збережеться зашифрованим у `data/secrets`.
+>
+> Якщо задано обидва, діє `.env`. Важливо, щоб це був клієнт типу **Web application**:
+> ваш нинішній `client_secret.json` типу *installed/Desktop* не дозволяє повернення на https-сайт.
 
-Наявні підключення YouTube продовжать працювати.
+1. <https://console.cloud.google.com> під акаунтом **школи** → виберіть проєкт, де вже є YouTube OAuth.
+2. **APIs & Services → Credentials → + Create credentials → OAuth client ID**.
+3. Application type: **Web application**. Name: `VideoITK web`.
+4. **Authorized JavaScript origins → + Add URI**: `https://ACCOUNT.alwaysdata.net`
+   (без слеша в кінці; потрібно, щоб відео йшли з браузера напряму в YouTube).
+5. **Authorized redirect URIs → + Add URI**: `https://ACCOUNT.alwaysdata.net/api/youtube/oauth/callback`
+6. **Create**. Скопіюйте **Client ID** (`…apps.googleusercontent.com`) і **Client secret**
+   (`GOCSPX-…`) у нотатки/менеджер паролів. Можна також натиснути *Download JSON*.
+7. **OAuth consent screen** (або *Google Auth Platform → Audience*) → **Publish app** →
+   статус **In production**. У режимі *Testing* токени YouTube живуть лише 7 днів.
+   Google покаже викладачам «додаток не перевірено» → *Advanced → Go to…*: це нормально.
+8. **APIs & Services → Enabled APIs**: має бути **YouTube Data API v3**.
+
+Наявні підключення YouTube (ваше й спільне шкільне) після переїзду продовжать працювати.
 
 ## Крок 4. Перший деплой (з Mac)
 
-Код на сервер береться з GitHub, тому спершу запуште всі коміти:
+Сервер бере код із GitHub, тож спершу всі коміти мають бути запушені.
 
 ```bash
 cd ~/videoITK/videoitk-web
@@ -69,123 +108,198 @@ git push
 bash deploy/alwaysdata/deploy.sh ACCOUNT
 ```
 
-Скрипт робить таке:
-1. збирає фронтенд на Mac;
-2. клонує репозиторій на сервер і ставить Python-залежності (перший раз 2–5 хв);
-3. створює `.env`;
-4. завантажує фронтенд.
+Що робить скрипт (перший раз 3–7 хв):
+1. збирає фронтенд **на Mac** (на сервері для цього замало пам'яті);
+2. на сервері клонує репозиторій у `~/videoitk/app`;
+3. створює Python-середовище й ставить бібліотеки;
+4. створює `~/videoitk/app/.env` із базовими налаштуваннями;
+5. завантажує зібраний фронтенд;
+6. перезапускає застосунок.
 
-Потім впишіть Google Client ID/Secret у `.env` на сервері:
+✅ Наприкінці: `✅ Готово: https://ACCOUNT.alwaysdata.net` (сайт ще не працюватиме, поки не кроки 5 і 7).
+
+## Крок 5. Заповнити `.env` (секрети)
 
 ```bash
 ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net
-nano ~/videoitk/app/.env      # GOOGLE_CLIENT_ID=...  GOOGLE_CLIENT_SECRET=...
-                              # зберегти: Ctrl+O, Enter; вийти: Ctrl+X
-exit
+nano ~/videoitk/app/.env
 ```
 
-## Крок 5. Сайт у панелі
+Що там є і що вписати:
 
-Панель → **Web → Sites**. Відредагуйте наявний сайт `ACCOUNT.alwaysdata.net` або створіть
-новий (**Add a site**):
+| Змінна | Що вписати | Звідки |
+|---|---|---|
+| `DATA_DIR` | вже заповнено (`/home/ACCOUNT/videoitk/data`) | не міняти |
+| `BACKUP_DIR`, `BACKUP_KEEP_DAYS` | вже заповнено (`…/backups`, `7`) | не міняти |
+| `FRONTEND_DIST` | вже заповнено (`…/app/frontend/dist`) | не міняти |
+| `PUBLIC_BASE_URL` | вже `https://ACCOUNT.alwaysdata.net` | змінити, лише якщо інший домен |
+| `CORS_ORIGINS` | те саме, що `PUBLIC_BASE_URL` | — |
+| `DATABASE_URL` | **порожньо** = SQLite. Для PostgreSQL див. крок 6 | — |
+| `JWT_SECRET` | **порожньо** | згенерується сам у `data/secrets/.jwt_secret` |
+| `SECRET_ENCRYPTION_KEY` | **порожньо** | згенерується сам у `data/secrets/.encryption_key`; при переносі даних (крок 8) візьметься ваш наявний ключ |
+| `GOOGLE_CLIENT_ID` | `….apps.googleusercontent.com` | крок 3 |
+| `GOOGLE_CLIENT_SECRET` | `GOCSPX-…` | крок 3 |
+| `DEFAULT_TIMEZONE`, `SCHOOL_TIMEZONE` | `Europe/Kyiv` | не міняти |
+| `DEFAULT_SCHOOL_ID` | ID школи в SendPulse або порожньо | за бажанням |
 
-| Поле | Значення |
+Чого в `.env` **немає і не треба**: токенів YouTube (вони з'являються після «Підключити YouTube»
+і зберігаються зашифрованими), токенів SendPulse (кожен викладач вводить свій у
+Налаштуваннях або закладкою).
+
+Зберегти в nano: `Ctrl+O`, `Enter`; вийти: `Ctrl+X`. Потім `exit`.
+
+> Файл `.env` має права 600 (читає лише ваш користувач) і не потрапляє в git.
+
+## Крок 6 (за бажанням). PostgreSQL замість SQLite
+
+Для ~10 викладачів SQLite повністю достатньо, і це простіше. PostgreSQL варто взяти, якщо
+хочете, щоб базу вів alwaysdata (їхні щоденні дампи) або плануєте пізніше переїзд на інший сервер з Postgres.
+**Якщо не впевнені, пропустіть цей крок.**
+
+1. Панель → **Databases → PostgreSQL**. Якщо розділ недоступний на Free, лишайтесь на SQLite.
+2. **Users → Add a user**: ім'я `ACCOUNT_videoitk`, складний пароль (запишіть).
+3. **Databases → Add a database**: ім'я `ACCOUNT_videoitk`, у правах дайте користувачу
+   `ACCOUNT_videoitk` повний доступ.
+4. У `~/videoitk/app/.env`:
+   ```
+   DATABASE_URL=postgresql+psycopg2://ACCOUNT_videoitk:ПАРОЛЬ@postgresql-ACCOUNT.alwaysdata.net:5432/ACCOUNT_videoitk
+   ```
+   Якщо в паролі є символи `@ : / ? # %`, замініть їх на `%40 %3A %2F %3F %23 %25`
+   (або задайте пароль лише з літер і цифр).
+
+Дані з SQLite перенесете в кроці 8.
+
+## Крок 7. Створити сайт у панелі
+
+Панель → **Web → Sites**. Зазвичай там уже є сайт `ACCOUNT.alwaysdata.net`: відкрийте його (✏️).
+Якщо немає, **Add a site**.
+
+| Поле | Значення (скопіюйте, замінивши ACCOUNT) |
 |---|---|
 | Addresses | `ACCOUNT.alwaysdata.net` |
 | Type | **User program** |
 | Command | `/home/ACCOUNT/videoitk/app/backend/.venv/bin/uvicorn app.main:app --host $IP --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'` |
 | Working directory | `/home/ACCOUNT/videoitk/app/backend` |
+| Environment | порожньо (усе береться з `.env`) |
 | SSL (вкладка) | ✅ **Force HTTPS** |
 
-Збережіть. Відкрийте `https://ACCOUNT.alwaysdata.net/api/health`: має бути `{"status":"ok",...}`.
+**Submit.**
 
-## Крок 6. Перенести ваші дані з Mac
+✅ Перевірка: відкрийте `https://ACCOUNT.alwaysdata.net/api/health` → `{"status":"ok","service":"videoitk-web"}`.
+Перше відкриття може тривати 5–15 с: застосунок запускається.
 
-Переносяться користувачі, обкладинки, розклад, історія, YouTube і токени LMS.
+## Крок 8. Перенести ваші дані з Mac
 
-1. На Mac **зупиніть `start_local.sh`** (Ctrl+C), щоб база була в цілісному стані.
-2. Запакуйте й завантажте:
+Переносяться користувачі, паролі, обкладинки, розклад, історія, підключення YouTube, токени LMS
+і ключ шифрування.
+
+1. На Mac **зупиніть `start_local.sh`** (Ctrl+C), щоб база не змінювалась під час копіювання.
+2. Запакуйте й відправте на сервер:
    ```bash
    cd ~/videoITK/videoitk-web
    COPYFILE_DISABLE=1 tar -czf /tmp/videoitk-data.tar.gz -C backend/data .
    scp /tmp/videoitk-data.tar.gz ACCOUNT@ssh-ACCOUNT.alwaysdata.net:
-   ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net 'bash ~/videoitk/app/deploy/alwaysdata/restore.sh ~/videoitk-data.tar.gz && rm ~/videoitk-data.tar.gz'
    rm /tmp/videoitk-data.tar.gz
    ```
-3. Після переносу працюйте **лише на сайті**: локальна база більше не синхронізується.
+3. Розпакуйте на сервері:
+   ```bash
+   ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net
+   bash ~/videoitk/app/deploy/alwaysdata/restore.sh ~/videoitk-data.tar.gz
+   rm ~/videoitk-data.tar.gz
+   ```
+4. **Лише якщо обрали PostgreSQL (крок 6)**, перелийте записи з SQLite у Postgres (там же, на сервері):
+   ```bash
+   cd ~/videoitk/app/backend
+   .venv/bin/python -m app.cli copy-from-sqlite --source ~/videoitk/data/videoitk.db
+   bash ~/videoitk/app/deploy/alwaysdata/restart.sh
+   ```
+   Має показати кількість записів по таблицях і `✅ Дані скопійовано`.
+5. `exit`.
 
-> **Без переносу**: створіть себе суперадміном:
-> `ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net 'cd ~/videoitk/app/backend && .venv/bin/python -m app.cli create-user --email ваша@пошта --name "Ім'"'"'я" --role superadmin'`
+Після переносу працюйте **лише на сайті**: локальна база більше не синхронізується.
 
-## Крок 7. Перевірка і безпека
+> **Без переносу (з нуля):** створіть себе суперадміном на сервері:
+> ```bash
+> cd ~/videoitk/app/backend
+> .venv/bin/python -m app.cli create-user --email ваша@пошта --name "Ваше Ім'я" --role superadmin
+> ```
 
-Відкрийте `https://ACCOUNT.alwaysdata.net` і перевірте:
-- вхід;
-- YouTube «підключено»;
-- обкладинки;
-- розклад;
-- вибір папки Zoom.
+## Крок 9. Перевірка
 
-Потім:
-1. **Збережіть ключ шифрування** в менеджері паролів:
+Відкрийте `https://ACCOUNT.alwaysdata.net`:
+- [ ] вхід вашим старим паролем;
+- [ ] шапка: YouTube «підключено»;
+- [ ] обкладинки показуються;
+- [ ] розклад на місці (київський час);
+- [ ] вибір папки Zoom працює (тільки на HTTPS);
+- [ ] «Підключити YouTube» новим викладачем доходить до Google і повертає назад;
+- [ ] тестова заливка короткого відео.
+
+## Крок 10. Безпека і бекапи
+
+1. **Збережіть ключ шифрування** в менеджері паролів (без нього бекап не відновить токени):
    ```bash
    ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net 'cat ~/videoitk/data/secrets/.encryption_key'
    ```
-2. **Букмарклет LMS**: перетягніть закладку заново з Налаштувань на сайті.
+2. **Щоденний бекап:** панель → **Advanced → Scheduled tasks → Add a task**:
+   - Type: **Execute the command**
+   - Value: `bash /home/ACCOUNT/videoitk/app/deploy/gcp/backup.sh`
+   - Frequency: щодня, 03:30
 
-## Крок 8. Щоденний бекап
-
-Панель → **Advanced → Scheduled tasks → Add**:
-- Type: **Command**
-- Command: `bash /home/ACCOUNT/videoitk/app/deploy/gcp/backup.sh`
-- Періодичність: щодня, напр. о 03:30
-
-Скрипт робить цілісний знімок бази й архівує дані та `.env` у `~/videoitk/backups`,
-зберігаючи останні 7 днів. Окремо alwaysdata сам тримає бекапи за 3 дні.
-
-Раз на тиждень-два забирайте копію на Mac (на випадок втрати акаунта):
-```bash
-mkdir -p ~/VideoITK-backups
-scp 'ACCOUNT@ssh-ACCOUNT.alwaysdata.net:videoitk/backups/*' ~/VideoITK-backups/
-```
+   Архів (`~/videoitk/backups/videoitk-ДАТА.tar.gz`) містить базу (знімок SQLite або дамп
+   PostgreSQL), обкладинки, ключі та `.env`. Зберігаються останні 7 днів. Окремо alwaysdata
+   тримає свої бекапи за 3 дні.
+3. **Копія на Mac** раз на 1–2 тижні (на випадок втрати акаунта):
+   ```bash
+   mkdir -p ~/VideoITK-backups
+   scp 'ACCOUNT@ssh-ACCOUNT.alwaysdata.net:videoitk/backups/*' ~/VideoITK-backups/
+   ```
+4. **Закладка LMS:** у Налаштуваннях на сайті перетягніть закладку заново (стара веде на localhost).
+5. **Двофакторна автентифікація** в акаунті alwaysdata (панель → профіль), бо там усі дані.
 
 ---
 
-## Оновлення
+## Оновлення до нової версії
 
-Після змін у коді:
 ```bash
+cd ~/videoITK/videoitk-web
 git push
 bash deploy/alwaysdata/deploy.sh ACCOUNT
 ```
 
-## Корисне
+## Корисні команди (на сервері, після `ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net`)
 
 | Що | Команда |
 |---|---|
-| Зайти на сервер | `ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net` |
-| Перезапустити застосунок | `bash ~/videoitk/app/deploy/alwaysdata/restart.sh` (або панель → Sites → ⟳) |
-| Логи | панель → **Logs**, або на сервері `ls ~/admin/logs/sites/` |
+| Перезапустити застосунок | `bash ~/videoitk/app/deploy/alwaysdata/restart.sh` (або панель → Web → Sites → ⟳) |
+| Логи запуску застосунку | `ls -t ~/admin/logs/sites/ \| head` → `tail -100 ~/admin/logs/sites/<файл>` |
+| Логи HTTP-запитів | `~/admin/logs/http/` |
 | Створити викладача | `cd ~/videoitk/app/backend && .venv/bin/python -m app.cli create-user --email … --name "…"` |
+| Запрошення | `… python -m app.cli create-invite --email … --base-url https://ACCOUNT.alwaysdata.net` |
 | Список користувачів | `cd ~/videoitk/app/backend && .venv/bin/python -m app.cli list-users` |
+| Бекап зараз | `bash ~/videoitk/app/deploy/gcp/backup.sh` |
 | Відновити з бекапу | `bash ~/videoitk/app/deploy/alwaysdata/restore.sh ~/videoitk/backups/videoitk-….tar.gz` |
+| Скільки займає | `du -sh ~/videoitk/*` |
 
 `restore.sh` не видаляє поточні дані, а переносить їх у `~/videoitk/data.before-restore.<дата>`.
+(При PostgreSQL: дамп `postgres.sql.gz` з архіву відновлюється вручну через `psql`.)
 
 ## Якщо щось не так
 
-- **502 / сайт не відкривається.** Перевірте *Command* і *Working directory* у кроці 5, логи
-  сайту, і що `deploy.sh` пройшов без помилок.
-- **Перше відкриття довге.** Після ~30 хв без відвідувачів alwaysdata зупиняє застосунок,
-  а наступний запит запускає його знову (кілька секунд). Це нормально.
-- **«redirect_uri_mismatch».** У Google Console адреса має точно збігатися:
-  `https://ACCOUNT.alwaysdata.net/api/youtube/oauth/callback`.
-- **«FRONTEND_DIST: немає index.html».** Фронтенд не завантажився; запустіть `deploy.sh` ще раз.
-- **Закінчується диск** (1 ГБ): `du -sh ~/videoitk/*`. Зменште `BACKUP_KEEP_DAYS` у `.env`.
+| Симптом | Що перевірити |
+|---|---|
+| 502 / «Service unavailable» | *Command* і *Working directory* (крок 7); логи в `~/admin/logs/sites/`; чи `deploy.sh` пройшов без помилок |
+| У лозі `FRONTEND_DIST: немає index.html` | фронтенд не завантажився → `deploy.sh` ще раз |
+| У лозі `Потрібен Python 3.12+` | Environment → Python → 3.12, потім `deploy.sh` ще раз |
+| У лозі помилка підключення до PostgreSQL | `DATABASE_URL` у `.env`: ім'я, пароль, хост `postgresql-ACCOUNT.alwaysdata.net` |
+| `redirect_uri_mismatch` від Google | у Google Console точно `https://ACCOUNT.alwaysdata.net/api/youtube/oauth/callback` |
+| Всі розлогінились, YouTube «не підключено» | змінився/загубився ключ у `data/secrets` → відновіть з бекапу |
+| Перше відкриття довге | норма: після ~30 хв без відвідувачів застосунок засинає |
+| Закінчується диск (1 ГБ) | `du -sh ~/videoitk/*`; зменште `BACKUP_KEEP_DAYS` у `.env` |
 
 ## Обмеження безкоштовного тарифу
 
-- 1 ГБ диска, 256 МБ RAM, ¼ CPU. Для ~10 викладачів цього вистачає, бо відео йдуть
-  з браузера напряму в YouTube, а не через сервер.
-- Тариф позначено «for personal needs». Якщо школа почне активно користуватися,
-  розгляньте платний тариф або VPS: є готовий варіант для Docker (`deploy/gcp/`).
+- 1 ГБ диска, 256 МБ RAM, ¼ CPU. Для ~10 викладачів достатньо, бо відео йдуть з браузера
+  напряму в YouTube, а не через сервер.
+- Тариф позначено «for personal needs». Якщо школа активно користуватиметься, розгляньте
+  платний тариф або VPS: є готовий Docker-варіант (`deploy/gcp/`).
