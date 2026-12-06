@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Backup of everything VideoITK needs to be restored: SQLite DB (consistent online snapshot),
+# thumbnails, encrypted secrets + keys (data/secrets) and the .env file.
+# Runs daily from cron (see setup-server.sh); can be run by hand:  sudo deploy/gcp/backup.sh
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+DATA="${VIDEOITK_DATA:-/opt/videoitk/data}"
+OUT_DIR="${VIDEOITK_BACKUP_DIR:-/opt/videoitk/backups}"
+BACKUP_BUCKET=""
+BACKUP_KEEP_DAYS=14
+if [ -f "$REPO_DIR/.env" ]; then
+  BACKUP_BUCKET="$(grep -E '^BACKUP_BUCKET=' "$REPO_DIR/.env" | cut -d= -f2- || true)"
+  d="$(grep -E '^DATA_PATH=' "$REPO_DIR/.env" | cut -d= -f2- || true)"; DATA="${VIDEOITK_DATA:-${d:-$DATA}}"
+  k="$(grep -E '^BACKUP_KEEP_DAYS=' "$REPO_DIR/.env" | cut -d= -f2- || true)"; BACKUP_KEEP_DAYS="${k:-14}"
+fi
+
+STAMP="$(date -u +%Y%m%d-%H%M%S)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/data" "$OUT_DIR"
+
+# 1. Consistent DB snapshot while the app keeps running (SQLite online backup API)
+if [ -f "$DATA/videoitk.db" ]; then
+  python3 - "$DATA/videoitk.db" "$WORK/data/videoitk.db" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect(sys.argv[1], timeout=30)
+dst = sqlite3.connect(sys.argv[2])
+with dst:
+    src.backup(dst)
+dst.close(); src.close()
+PY
+fi
+
+# 2. Everything else from the data folder (without the live DB files)
+tar -C "$DATA" --exclude='./videoitk.db' --exclude='./videoitk.db-wal' --exclude='./videoitk.db-shm' \
+    -cf - . | tar -C "$WORK/data" -xf -
+[ -f "$REPO_DIR/.env" ] && cp "$REPO_DIR/.env" "$WORK/env"
+
+ARCHIVE="$OUT_DIR/videoitk-$STAMP.tar.gz"
+tar -C "$WORK" -czf "$ARCHIVE" .
+chmod 600 "$ARCHIVE"
+echo "$(date -u +%FT%TZ) local backup: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+
+# 3. Rotate local copies
+find "$OUT_DIR" -name 'videoitk-*.tar.gz' -mtime +"$BACKUP_KEEP_DAYS" -delete
+
+# 4. Off-server copy (Cloud Storage). Old objects there are deleted by the bucket lifecycle rule.
+if [ -n "$BACKUP_BUCKET" ]; then
+  if gcloud storage cp "$ARCHIVE" "${BACKUP_BUCKET%/}/" --quiet; then
+    echo "$(date -u +%FT%TZ) uploaded to $BACKUP_BUCKET"
+  else
+    echo "$(date -u +%FT%TZ) ERROR: upload to $BACKUP_BUCKET failed (VM access scope for Storage?)" >&2
+    exit 1
+  fi
+fi

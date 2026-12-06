@@ -1,0 +1,65 @@
+# Google Cloud e2-micro (1 GB RAM): SQLite instead of Postgres + Caddy for automatic HTTPS.
+# All persistent data (SQLite DB, thumbnails, encrypted secrets, keys) lives in one host folder
+# (DATA_PATH, default /opt/videoitk/data) so backups and migration are a plain copy.
+#
+#   docker compose -f docker-compose.gcp.yml up -d --build
+#
+# See deploy/gcp/README.md for the full step-by-step guide.
+name: videoitk
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      # Empty DATABASE_URL = SQLite file in /app/data (enough for ~10 teachers; WAL mode)
+      - DATABASE_URL=
+      # Empty = generated once and kept in /app/data/secrets (included in backups)
+      - JWT_SECRET=${JWT_SECRET:-}
+      - SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY:-}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - PUBLIC_BASE_URL=https://${DOMAIN:?Задайте DOMAIN у .env}
+      - CORS_ORIGINS=https://${DOMAIN}
+      - DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE:-Europe/Kyiv}
+      - SCHOOL_TIMEZONE=${SCHOOL_TIMEZONE:-Europe/Kyiv}
+      - DEFAULT_SCHOOL_ID=${DEFAULT_SCHOOL_ID:-}
+    volumes:
+      - ${DATA_PATH:-/opt/videoitk/data}:/app/data
+    logging: *logging
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

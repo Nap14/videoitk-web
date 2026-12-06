@@ -1,5 +1,6 @@
 # Local / any-server run:   cp .env.example .env  (fill it)  &&  docker compose up -d --build
 # Production with HTTPS:    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Google Cloud e2-micro (SQLite + HTTPS): see deploy/gcp/README.md and docker-compose.gcp.yml
 services:
   db:
     image: postgres:16-alpine
