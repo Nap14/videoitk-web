@@ -209,7 +209,7 @@ nano ~/videoitk/app/.env
 2. Запакуйте й відправте на сервер:
    ```bash
    cd ~/videoITK/videoitk-web
-   COPYFILE_DISABLE=1 tar -czf /tmp/videoitk-data.tar.gz -C backend/data .
+   COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/videoitk-data.tar.gz -C backend/data .
    scp /tmp/videoitk-data.tar.gz ACCOUNT@ssh-ACCOUNT.alwaysdata.net:
    rm /tmp/videoitk-data.tar.gz
    ```
