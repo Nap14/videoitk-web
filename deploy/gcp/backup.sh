@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Backup of everything VideoITK needs to be restored: SQLite DB (consistent online snapshot),
 # thumbnails, encrypted secrets + keys (data/secrets) and the .env file.
-# Runs daily from cron (see setup-server.sh); can be run by hand:  sudo deploy/gcp/backup.sh
+# Runs daily from cron (GCP: setup-server.sh; alwaysdata: Scheduled task). By hand: deploy/gcp/backup.sh
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -11,7 +11,9 @@ BACKUP_BUCKET=""
 BACKUP_KEEP_DAYS=14
 if [ -f "$REPO_DIR/.env" ]; then
   BACKUP_BUCKET="$(grep -E '^BACKUP_BUCKET=' "$REPO_DIR/.env" | cut -d= -f2- || true)"
-  d="$(grep -E '^DATA_PATH=' "$REPO_DIR/.env" | cut -d= -f2- || true)"; DATA="${VIDEOITK_DATA:-${d:-$DATA}}"
+  # DATA_PATH (docker host folder) or DATA_DIR (app running directly, e.g. alwaysdata)
+  d="$(grep -E '^(DATA_PATH|DATA_DIR)=' "$REPO_DIR/.env" | head -1 | cut -d= -f2- || true)"; DATA="${VIDEOITK_DATA:-${d:-$DATA}}"
+  o="$(grep -E '^BACKUP_DIR=' "$REPO_DIR/.env" | cut -d= -f2- || true)"; OUT_DIR="${VIDEOITK_BACKUP_DIR:-${o:-$OUT_DIR}}"
   k="$(grep -E '^BACKUP_KEEP_DAYS=' "$REPO_DIR/.env" | cut -d= -f2- || true)"; BACKUP_KEEP_DAYS="${k:-14}"
 fi
 

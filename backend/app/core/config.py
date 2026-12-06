@@ -83,6 +83,11 @@ class Settings:
         self.DATA_DIR: Path = Path(os.getenv("DATA_DIR", str(base_dir / "data")))
         self.DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+        dist = os.getenv("FRONTEND_DIST", "").strip()
+        self.FRONTEND_DIST: Optional[Path] = Path(dist) if dist else None
+        if self.FRONTEND_DIST is not None and not (self.FRONTEND_DIST / "index.html").is_file():
+            raise RuntimeError(f"FRONTEND_DIST={dist}: немає index.html (зберіть фронтенд: npm run build)")
+
         default_db = f"sqlite:///{self.DATA_DIR / 'videoitk.db'}"
         self.DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip() or default_db
 
