@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Settings,
   ShieldCheck,
-  Sparkles,
   Upload,
   Youtube,
 } from 'lucide-react';
@@ -17,19 +16,12 @@ import { apiFetch, getStoredToken } from '../lib/api';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import { InvitesCard } from '../components/InvitesCard';
 import { LmsBookmarkletHelp } from '../components/LmsBookmarkletHelp';
-import type {
-  CalendarStatus,
-  GoogleCalendarOption,
-  LmsHealth,
-  UserProfile,
-  YoutubeStatus,
-} from '../lib/types';
+import type { LmsHealth, UserProfile, YoutubeStatus } from '../lib/types';
 
 interface SettingsPageProps {
   user: UserProfile;
   onUserUpdated: (user: UserProfile) => void;
   onYoutubeUpdated: (yt: YoutubeStatus) => void;
-  onCalendarUpdated: (cal: CalendarStatus) => void;
   onLmsHealthUpdated: (health: LmsHealth, newSchoolId?: string) => void;
 }
 
@@ -37,23 +29,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   user,
   onUserUpdated,
   onYoutubeUpdated,
-  onCalendarUpdated,
   onLmsHealthUpdated,
 }) => {
   const [name, setName] = useState(user.name);
   const [schoolId, setSchoolId] = useState(user.lms_school_id);
   const [lmsTokenInput, setLmsTokenInput] = useState('');
   const [showLmsToken, setShowLmsToken] = useState(false);
-
-  const [calendars, setCalendars] = useState<GoogleCalendarOption[]>([]);
-  const [loadingCalendars, setLoadingCalendars] = useState(false);
-  const [calendarAdminEmail, setCalendarAdminEmail] = useState<string>(
-    user.calendar?.school_admin_email || ''
-  );
-  const [savingAdminEmail, setSavingAdminEmail] = useState(false);
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingLmsToken, setSavingLmsToken] = useState(false);
@@ -162,12 +143,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       return;
     }
     onYoutubeUpdated(data as YoutubeStatus);
-    try {
-      const calSt = await apiFetch<CalendarStatus>('/api/calendar/status');
-      onCalendarUpdated(calSt);
-    } catch {
-      // ignore
-    }
     setMsg(`${label} успішно оновлено!`);
   };
 
@@ -201,149 +176,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       );
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Помилка збереження спільного каналу');
-    }
-  };
-
-  const loadCalendarList = async () => {
-    if (!user.calendar?.connected) return;
-    setLoadingCalendars(true);
-    try {
-      const res = await apiFetch<{ calendars: GoogleCalendarOption[] }>('/api/calendar/calendars');
-      setCalendars(res.calendars || []);
-    } catch {
-      // ignore initial calendar list load failure
-    } finally {
-      setLoadingCalendars(false);
-    }
-  };
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const st = await apiFetch<CalendarStatus>('/api/calendar/status');
-        onCalendarUpdated(st);
-        setCalendarAdminEmail(st.school_admin_email || '');
-      } catch {
-        // ignore
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (user.calendar?.connected) {
-      void loadCalendarList();
-    } else {
-      setCalendars([]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user.calendar?.connected]);
-
-  const handleStartCalendarOauth = async () => {
-    clearAlerts();
-    try {
-      const returnUrl = window.location.origin;
-      const res = await apiFetch<{ auth_url: string; redirect_uri: string }>(
-        `/api/calendar/oauth/start?frontend_return_url=${encodeURIComponent(returnUrl)}`
-      );
-      window.location.href = res.auth_url;
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка запуску авторизації Google Calendar');
-    }
-  };
-
-  const handleDisconnectCalendar = async () => {
-    clearAlerts();
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/disconnect', { method: 'DELETE' });
-      onCalendarUpdated(res);
-      setMsg('Google Calendar відключено');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка відключення календаря');
-    }
-  };
-
-  const handleSelectCalendar = async (calendarId: string) => {
-    clearAlerts();
-    const chosen = calendars.find((c) => c.id === calendarId);
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          calendar_id: calendarId,
-          calendar_name: chosen ? chosen.summary : calendarId,
-        }),
-      });
-      onCalendarUpdated(res);
-      setMsg(`Обрано календар «${chosen ? chosen.summary : calendarId}»`);
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Не вдалося змінити календар');
-    }
-  };
-
-  const handleToggleCalendarSync = async (enabled: boolean) => {
-    clearAlerts();
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ sync_enabled: enabled }),
-      });
-      onCalendarUpdated(res);
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка оновлення налаштування календаря');
-    }
-  };
-
-  const handleSaveCalendarAdminEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    setSavingAdminEmail(true);
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/admin-email', {
-        method: 'PUT',
-        body: JSON.stringify({ calendar_admin_email: calendarAdminEmail.trim() }),
-      });
-      onCalendarUpdated(res);
-      setCalendarAdminEmail(res.school_admin_email || '');
-      setMsg('Головну адмін-пошту календарів школи збережено');
-      if (user.calendar?.connected) {
-        void loadCalendarList();
-      }
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка збереження адмін-пошти календарів');
-    } finally {
-      setSavingAdminEmail(false);
-    }
-  };
-
-  const handleSaveGeminiKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    if (!geminiKeyInput.trim()) return;
-    setSavingGeminiKey(true);
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/gemini-key', {
-        method: 'PUT',
-        body: JSON.stringify({ api_key: geminiKeyInput.trim() }),
-      });
-      onCalendarUpdated(res);
-      setGeminiKeyInput('');
-      setMsg('Спільний ключ Gemini AI збережено');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка збереження ключа Gemini AI');
-    } finally {
-      setSavingGeminiKey(false);
-    }
-  };
-
-  const handleDeleteGeminiKey = async () => {
-    clearAlerts();
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/gemini-key', { method: 'DELETE' });
-      onCalendarUpdated(res);
-      setMsg('Ключ Gemini AI видалено');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка видалення ключа Gemini AI');
     }
   };
 
@@ -570,126 +402,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Google Calendar Connection (Per-teacher schedule & reschedules) */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <CalendarClock className="h-5 w-5 text-indigo-400" />
-                <h2 className="text-lg font-bold text-white">Google Calendar (розклад і переноси)</h2>
-              </div>
-
-              {user.calendar?.connected ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {user.calendar.calendar_name || 'Підключено'}
-                </span>
-              ) : (
-                <span className="rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs font-medium text-slate-300">
-                  Не підключено
-                </span>
-              )}
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Підключіть свій Google-акаунт та оберіть календар з уроками
-              {user.calendar?.school_admin_email ? (
-                <>
-                  {' '}
-                  (система автоматично шукає календар і події від пошти школи{' '}
-                  <code>{user.calendar.school_admin_email}</code>)
-                </>
-              ) : null}
-              . Розпізнає назви курсів, підбирає ID із LMS та ловить разові переноси під час сканування
-              папок Zoom.
-            </p>
-
-            {user.calendar?.connected && (
-              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-                {user.calendar.account_email && (
-                  <div className="text-[11px] text-slate-400">
-                    Google-акаунт: <span className="font-mono text-slate-200">{user.calendar.account_email}</span>
-                  </div>
-                )}
-
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-300">
-                      Календар із вашими уроками
-                    </label>
-                    <button
-                      type="button"
-                      disabled={loadingCalendars}
-                      onClick={() => void loadCalendarList()}
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${loadingCalendars ? 'animate-spin' : ''}`} />
-                      Оновити список
-                    </button>
-                  </div>
-                  <select
-                    value={user.calendar.calendar_id || 'primary'}
-                    onChange={(e) => void handleSelectCalendar(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                  >
-                    {calendars.length === 0 ? (
-                      <option value={user.calendar.calendar_id || 'primary'}>
-                        {user.calendar.calendar_name || 'Основний календар'}
-                      </option>
-                    ) : (
-                      calendars.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.recommended ? '⭐ ' : ''}
-                          {c.summary}
-                          {c.recommended ? ' (Календар школи)' : c.primary ? ' (Основний)' : ''}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <label className="flex items-start gap-2 pt-1 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(user.calendar.sync_enabled)}
-                    onChange={(e) => void handleToggleCalendarSync(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
-                  />
-                  <span>
-                    Звірятися з реальним календарем під час сканування папок Zoom (автоматично ловить
-                    разові переноси та відпрацювання)
-                  </span>
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-5 flex flex-wrap items-center gap-2.5 pt-2">
-            <button
-              type="button"
-              disabled={!user.calendar?.has_client_secret}
-              onClick={handleStartCalendarOauth}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
-            >
-              <ExternalLink className="h-4 w-4" />
-              {user.calendar?.connected
-                ? 'Перепідключити Google Calendar'
-                : 'Підключити Google Calendar'}
-            </button>
-
-            {user.calendar?.connected && (
-              <button
-                type="button"
-                onClick={handleDisconnectCalendar}
-                className="rounded-xl border border-rose-500/40 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/15"
-              >
-                Відключити
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Card 5: School System Settings (Admin / Superadmin) */}
+        {/* Card 4: School System Settings (Separated for Admin / Superadmin) */}
         {(user.is_admin || user.is_superadmin) && (
           <div className="flex flex-col justify-between rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-6">
             <div className="space-y-5">
@@ -713,7 +426,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     type="text"
                     value={schoolId}
                     onChange={(e) => setSchoolId(e.target.value)}
-                    placeholder="Наприклад: 10001"
+                    placeholder="Наприклад: 51263"
                     className="w-44 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white"
                   />
                   <button
@@ -735,102 +448,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 </div>
               )}
-
-              {/* School Calendar Admin Email */}
-              <form
-                onSubmit={handleSaveCalendarAdminEmail}
-                className="border-t border-slate-800 pt-4 space-y-2"
-              >
-                <label className="block text-xs font-semibold text-slate-200">
-                  Головна адмін-пошта календарів школи
-                </label>
-                <p className="text-[11px] text-slate-400">
-                  Пошта акаунта школи, який створює та розшарює календарі/події викладачам (напр.{' '}
-                  <code>school-admin@example.com</code>). За нею автоматично визначається шкільний календар у
-                  кожного викладача та відсіюються особисті події.
-                </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input
-                    type="email"
-                    value={calendarAdminEmail}
-                    onChange={(e) => setCalendarAdminEmail(e.target.value)}
-                    placeholder="school-admin@example.com"
-                    className="flex-1 min-w-[220px] rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-xs text-white placeholder-slate-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingAdminEmail}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {savingAdminEmail ? 'Збереження...' : 'Зберегти пошту'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Shared Gemini AI API Key */}
-              <form onSubmit={handleSaveGeminiKey} className="border-t border-slate-800 pt-4 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                    <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                    Спільний ключ Gemini AI
-                  </label>
-                  {user.calendar?.has_gemini_key ? (
-                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      Активний ✓
-                    </span>
-                  ) : (
-                    <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-                      Опційно
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Використовується для розпізнавання нових назв подій календаря та підбору курсів із LMS
-                  (ключ можна взяти в <code>aistudio.google.com/apikey</code>).
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px]">
-                    <input
-                      type={showGeminiKey ? 'text' : 'password'}
-                      value={geminiKeyInput}
-                      onChange={(e) => setGeminiKeyInput(e.target.value)}
-                      placeholder={
-                        user.calendar?.has_gemini_key
-                          ? 'Вставте новий ключ для заміни поточного...'
-                          : 'AIzaSy...'
-                      }
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3 pr-9 font-mono text-xs text-white placeholder-slate-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey(!showGeminiKey)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                    >
-                      {showGeminiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingGeminiKey || !geminiKeyInput.trim()}
-                    className="rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40"
-                  >
-                    {savingGeminiKey ? 'Збереження...' : 'Зберегти ключ'}
-                  </button>
-                  {user.calendar?.has_gemini_key && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteGeminiKey}
-                      className="rounded-xl border border-rose-500/40 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/15"
-                    >
-                      Видалити
-                    </button>
-                  )}
-                </div>
-              </form>
             </div>
           </div>
         )}
         {user.is_admin && <InvitesCard />}
+      </div>
+
+      {/* Roadmap v2 Note */}
+      <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-300">
+          <CalendarClock className="h-4 w-4 text-indigo-400" />
+          Підготовлено до v2: Google Calendar & Адмін-панель
+        </div>
+        <p className="mt-1 text-xs text-slate-400">
+          Ваш профіль вже прив&apos;язаний до пошти <span className="text-slate-200">{user.email}</span> — у наступній
+          версії сюди можна буде в один клік підключити автоматичне підтягування занять із Google Calendar за подіями
+          від адмінів.
+        </p>
       </div>
     </div>
   );

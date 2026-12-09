@@ -92,18 +92,6 @@ def _reencrypt_user_lms_tokens() -> None:
                         text("UPDATE users SET lms_token_encrypted = :v WHERE id = :id"),
                         {"v": encrypt_str(plain), "id": uid},
                     )
-        insp = inspect(conn)
-        if insp.has_table("school_settings") and "gemini_api_key_encrypted" in {
-            c["name"] for c in insp.get_columns("school_settings")
-        }:
-            for sid, enc in conn.execute(text("SELECT id, gemini_api_key_encrypted FROM school_settings")).all():
-                if enc and needs_reencryption(enc):
-                    plain = decrypt_str(enc)
-                    if plain:
-                        conn.execute(
-                            text("UPDATE school_settings SET gemini_api_key_encrypted = :v WHERE id = :id"),
-                            {"v": encrypt_str(plain), "id": sid},
-                        )
 
 
 @contextmanager
