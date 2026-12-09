@@ -146,8 +146,13 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
     tables = Base.metadata.sorted_tables  # parents before children (FK order)
     with target.connect() as c:
         busy = [t.name for t in tables if c.execute(select(func.count()).select_from(t)).scalar()]
+    if busy and not a.replace:
+        sys.exit(
+            f"Цільова база не порожня (таблиці: {', '.join(busy)}). Копіювати можна лише в порожню, "
+            "або з --replace (стерти її вміст і залити заново)."
+        )
     if busy:
-        sys.exit(f"Цільова база не порожня (таблиці: {', '.join(busy)}). Копіювати можна лише в порожню.")
+        print(f"  --replace: стираю вміст цільової бази ({', '.join(busy)})")
 
     from datetime import timezone as _tz
 
@@ -170,6 +175,13 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
         return out
 
     with source.connect() as src, target.begin() as dst:
+        if busy:  # same transaction: if the copy fails, the old content stays
+            names = ", ".join(t.name for t in tables)
+            if target.dialect.name == "postgresql":
+                dst.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+            else:
+                for t in reversed(tables):
+                    dst.execute(t.delete())
         for t in tables:
             rows = [adapt(t, dict(r._mapping)) for r in src.execute(select(t))]
             if rows:
@@ -219,6 +231,7 @@ def main() -> None:
 
     cp = sub.add_parser("copy-from-sqlite", help="Скопіювати всі дані з SQLite у налаштовану (порожню) базу")
     cp.add_argument("--source", required=True, help="Шлях до videoitk.db")
+    cp.add_argument("--replace", action="store_true", help="Стерти вміст непорожньої цільової бази і залити заново")
     cp.set_defaults(fn=cmd_copy_from_sqlite)
 
     args = p.parse_args()

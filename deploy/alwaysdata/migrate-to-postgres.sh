@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs ON the alwaysdata server, once: moves the data from SQLite to the alwaysdata PostgreSQL.
-#   ssh -t ACCOUNT@ssh-ACCOUNT.alwaysdata.net bash videoitk/app/deploy/alwaysdata/migrate-to-postgres.sh
+#   ssh -t ACCOUNT@ssh-ACCOUNT.alwaysdata.net bash videoitk/app/deploy/alwaysdata/migrate-to-postgres.sh [--replace]
+# --replace: the database already holds an older (test) copy; it is wiped and refilled in one transaction.
 # Before: panel → Databases → PostgreSQL: user ACCOUNT_videoitk (full access) + database ACCOUNT_videoitk.
 # The password is asked here (not stored in shell history). Order matters:
 #   1. copy SQLite (snapshot) → Postgres;  2. only then write the database address into .env;
@@ -31,8 +32,16 @@ print(f"postgresql+psycopg2://{q(user)}:{q(os.environ['DB_PASS'])}@{host}:5432/{
 PY
 )"
 
+# The database may already hold a test copy (e.g. filled from a Mac to try it): refresh it on request
+REPLACE=()
+if [ "${1:-}" = "--replace" ]; then
+  read -r -p "Стерти вміст $DB_NAME і залити свіжі дані з SQLite? Введіть yes: " ANSWER
+  [ "$ANSWER" = "yes" ] || { echo "Скасовано" >&2; exit 1; }
+  REPLACE=(--replace)
+fi
+
 echo "==> 1/3 Копіюю дані SQLite → PostgreSQL ($DB_NAME)"
-(cd "$APP/backend" && DATABASE_URL="$URL" .venv/bin/python -m app.cli copy-from-sqlite --source "$DATA/videoitk.db")
+(cd "$APP/backend" && DATABASE_URL="$URL" .venv/bin/python -m app.cli copy-from-sqlite --source "$DATA/videoitk.db" "${REPLACE[@]}")
 
 echo "==> 2/3 Записую адресу бази в .env"
 cp -p "$ENV_FILE" "$ENV_FILE.before-postgres"

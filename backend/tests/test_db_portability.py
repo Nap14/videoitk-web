@@ -17,3 +17,56 @@ def test_overlong_strings_are_cut_to_column_length(client, make_user) -> None:
         db.commit()
         db.refresh(rec)
         assert len(rec.lms_details) == 512
+
+
+
+def test_copy_from_sqlite_replace(tmp_path) -> None:
+    """--replace refills a non-empty target; without it the copy refuses. Uses its own Postgres DB."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+    import uuid
+
+    import pytest
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    from app.core.config import settings
+
+    if settings.is_sqlite:
+        pytest.skip("copy-from-sqlite targets PostgreSQL (TEST_DATABASE_URL)")
+    name = f"copytest_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(settings.DATABASE_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    url = make_url(settings.DATABASE_URL).set(database=name).render_as_string(hide_password=False)
+    env = {**os.environ, "DATABASE_URL": url, "DATA_DIR": str(settings.DATA_DIR)}
+    run = lambda *extra: subprocess.run(  # noqa: E731
+        [sys.executable, "-m", "app.cli", "copy-from-sqlite", "--source", str(src), *extra],
+        env=env, capture_output=True, text=True,
+    )
+    try:
+        src = tmp_path / "src.db"
+        sqlite3.connect(src).close()
+        env_src = {**env, "DATABASE_URL": f"sqlite:///{src}"}
+        subprocess.run([sys.executable, "-m", "app.cli", "list-users"], env=env_src, check=True, capture_output=True)
+        with sqlite3.connect(src) as c:
+            c.execute(
+                "INSERT INTO users (id, email, name, password_hash, role, timezone, lms_token_encrypted, "
+                "lms_last_error, google_calendar_sync_enabled, google_calendar_id, created_at) VALUES "
+                "(7, 'only@itk.ua', 'Only', 'h', 'teacher', 'Europe/Kyiv', '', '', 0, 'primary', '2026-12-01 10:00:00')"
+            )
+        assert run().returncode == 0  # empty target
+        second = run()
+        assert second.returncode != 0 and "--replace" in second.stderr
+        assert run("--replace").returncode == 0
+        eng = create_engine(url)
+        with eng.connect() as c:
+            assert c.execute(text("SELECT email FROM users")).scalars().all() == ["only@itk.ua"]
+            assert c.execute(text("SELECT nextval(pg_get_serial_sequence('users','id'))")).scalar() == 8
+        eng.dispose()
+    finally:
+        with admin.connect() as c:
+            c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
