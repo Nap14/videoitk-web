@@ -165,6 +165,7 @@ def youtube_oauth_callback(
     sep = "&" if "?" in ret else "?"
 
     if error or not code:  # e.g. the teacher pressed "Cancel" on Google's consent screen
+        logger.warning("YouTube OAuth: Google returned error=%r (no code: %s)", error, not code)
         return RedirectResponse(url=f"{ret}{sep}youtube=error")
 
     user = db.query(User).filter(User.id == uid).first()
