@@ -27,3 +27,6 @@ token.json
 
 # Local tool config
 .mcp.json
+
+# local PostgreSQL address with password (deploy/alwaysdata/try-postgres-locally.sh)
+.videoitk-pg.env
