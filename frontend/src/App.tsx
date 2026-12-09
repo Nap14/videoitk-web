@@ -8,7 +8,7 @@ import {
   popPendingLmsToken,
   stashPendingLmsToken,
 } from './lib/lmsBookmarklet';
-import type { LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
+import type { CalendarStatus, LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SchedulePage } from './pages/SchedulePage';
@@ -21,7 +21,8 @@ export const App: React.FC = () => {
   const [initializing, setInitializing] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTabKey>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('youtube') ? 'settings' : 'upload';
+    if (params.get('tab') === 'schedule') return 'schedule';
+    return params.get('youtube') || params.get('calendar') ? 'settings' : 'upload';
   });
   const [activeTimezone, setActiveTimezone] = useState<string>('Europe/Kyiv');
   // Token delivered by the "Токен → VideoITK" bookmarklet (#lms_token=...), awaiting confirmation
@@ -48,15 +49,24 @@ export const App: React.FC = () => {
     }
   }, [user, importedLmsToken]);
 
-  // Result of the Google OAuth redirect (?youtube=connected|error): tell the user, then clean the URL
+  // Result of the Google OAuth redirect (?youtube=... or ?calendar=...): tell the user, then clean the URL
   useEffect(() => {
     const url = new URL(window.location.href);
     const yt = url.searchParams.get('youtube');
-    if (!yt) return;
+    const cal = url.searchParams.get('calendar');
+    if (!yt && !cal) return;
     url.searchParams.delete('youtube');
+    url.searchParams.delete('calendar');
+    url.searchParams.delete('tab');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     if (yt === 'error') {
       window.setTimeout(() => window.alert('Не вдалося підключити YouTube. Спробуйте ще раз.'), 300);
+    }
+    if (cal === 'error') {
+      window.setTimeout(
+        () => window.alert('Не вдалося підключити Google Calendar. Перевірте налаштування OAuth та спробуйте ще раз.'),
+        300
+      );
     }
   }, []);
 
@@ -117,6 +127,10 @@ export const App: React.FC = () => {
     setUser((prev) => (prev ? { ...prev, youtube: yt } : null));
   };
 
+  const handleCalendarUpdated = (cal: CalendarStatus) => {
+    setUser((prev) => (prev ? { ...prev, calendar: cal } : null));
+  };
+
   if (initializing) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
@@ -148,7 +162,13 @@ export const App: React.FC = () => {
             onLmsHealthChange={(h) => handleUpdateLmsHealth(h)}
           />
         )}
-        {activeTab === 'schedule' && <SchedulePage activeTimezone={activeTimezone} />}
+        {activeTab === 'schedule' && (
+          <SchedulePage
+            activeTimezone={activeTimezone}
+            calendarStatus={user.calendar}
+            onNavigateSettings={() => setActiveTab('settings')}
+          />
+        )}
         {activeTab === 'thumbnails' && <ThumbnailsPage />}
         {activeTab === 'history' && (
           <HistoryPage onLmsHealthChange={(h) => handleUpdateLmsHealth(h)} />
@@ -158,6 +178,7 @@ export const App: React.FC = () => {
             user={user}
             onUserUpdated={setUser}
             onYoutubeUpdated={handleYoutubeUpdated}
+            onCalendarUpdated={handleCalendarUpdated}
             onLmsHealthUpdated={(h, sid) => handleUpdateLmsHealth(h, sid)}
           />
         )}

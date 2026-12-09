@@ -487,3 +487,113 @@ class SendPulseLmsClient:
             if isinstance(les, dict) and les.get("id") == lid:
                 return les
         return None
+
+    def list_courses(self, school_id: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """
+        Fetches all courses available to this teacher in SendPulse Edu LMS.
+        Returns (courses_list, error_message) where each course is {"id": str, "name": str, "status": str}.
+        """
+        if not self.token:
+            return [], "Відсутній LMS токен"
+        sid = (school_id or "").strip()
+        if not sid:
+            return [], "Не вказано LMS School ID"
+
+        candidate_urls = [
+            f"{self.BASE_URL}/courses/{sid}",
+            f"{self.BASE_URL}/schools/{sid}/courses",
+            f"{self.BASE_URL}/courses?schoolId={sid}",
+        ]
+
+        last_err: Optional[str] = None
+        for base_candidate in candidate_urls:
+            try:
+                courses, status_code = self._fetch_paginated_courses(base_candidate)
+            except RuntimeError as exc:
+                if "LMS_AUTH_ERROR" in str(exc):
+                    return [], "Токен LMS стух або недійсний (401/403)"
+                last_err = str(exc)
+                continue
+            except requests.RequestException as exc:
+                return [], f"Помилка з'єднання з SendPulse: {exc.__class__.__name__}"
+
+            if status_code == 404:
+                continue
+            if 200 <= status_code < 300:
+                return courses, None
+            last_err = f"SendPulse повернув код {status_code}"
+
+        return [], last_err or "Не вдалося отримати список курсів із SendPulse LMS"
+
+    def _fetch_paginated_courses(self, base_url: str) -> Tuple[List[Dict[str, Any]], int]:
+        seen: Dict[str, Dict[str, Any]] = {}
+        limit = 100
+        last_status = 200
+
+        for page_idx in range(10):  # up to 1000 courses safety cap
+            offset = page_idx * limit
+            sep = "&" if "?" in base_url else "?"
+            paged_url = f"{base_url}{sep}limit={limit}&offset={offset}"
+            res = requests.get(paged_url, headers=self.headers, timeout=12)
+            last_status = res.status_code
+            if res.status_code in (401, 403):
+                raise RuntimeError("LMS_AUTH_ERROR")
+            if res.status_code != 200:
+                return [], res.status_code
+
+            payload = res.json()
+            raw_items, total = self._extract_course_items(payload)
+            if not raw_items:
+                break
+
+            added_this_page = 0
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                cid = str(item.get("id") or item.get("courseId") or "").strip()
+                cname = str(item.get("name") or item.get("title") or "").strip()
+                if not cid or not cname:
+                    continue
+                if cid not in seen:
+                    seen[cid] = {
+                        "id": cid,
+                        "name": cname,
+                        "status": str(item.get("status") or ""),
+                    }
+                    added_this_page += 1
+
+            # Stop if the endpoint doesn't paginate (returned everything at once or fewer than `limit`)
+            if added_this_page == 0 or len(raw_items) < limit:
+                break
+            if total is not None and len(seen) >= total:
+                break
+
+        return list(seen.values()), last_status
+
+    @staticmethod
+    def _extract_course_items(payload: Any) -> Tuple[List[Any], Optional[int]]:
+        if isinstance(payload, list):
+            return payload, len(payload)
+        if not isinstance(payload, dict):
+            return [], None
+
+        total: Optional[int] = None
+        for t_key in ("total", "totalCount", "count"):
+            if isinstance(payload.get(t_key), int):
+                total = payload[t_key]
+        if isinstance(payload.get("meta"), dict) and isinstance(payload["meta"].get("total"), int):
+            total = payload["meta"]["total"]
+
+        data = payload.get("data")
+        if isinstance(data, list):
+            return data, total
+        if isinstance(data, dict):
+            if isinstance(data.get("total"), int):
+                total = data["total"]
+            for sub in ("items", "courses", "list", "rows"):
+                if isinstance(data.get(sub), list):
+                    return data[sub], total
+        for key in ("courses", "items", "list", "rows"):
+            if isinstance(payload.get(key), list):
+                return payload[key], total
+        return [], total

@@ -149,6 +149,26 @@ def get_google_client_secret() -> Optional[Dict[str, Any]]:
     }
 
 
+# --- Per-User Google Calendar OAuth Token Vault ---
+
+def _user_calendar_token_path(user_id: int) -> Path:
+    return _secrets_dir() / "users" / f"user_{user_id}_calendar_token.enc"
+
+
+def get_user_calendar_token(user_id: int) -> Optional[Dict[str, Any]]:
+    return _read_encrypted_json(_user_calendar_token_path(user_id))
+
+
+def save_user_calendar_token(user_id: int, data: Dict[str, Any]) -> None:
+    _write_encrypted_json(_user_calendar_token_path(user_id), data)
+
+
+def delete_user_calendar_token(user_id: int) -> None:
+    p = _user_calendar_token_path(user_id)
+    if p.exists():
+        p.unlink(missing_ok=True)
+
+
 # --- YouTube OAuth Token Vault (Shared School Channel & Optional Per-User Channel) ---
 
 def _shared_yt_token_path() -> Path:

@@ -46,14 +46,18 @@ class User(Base):
     # Non-sensitive display metadata only (actual OAuth secrets/tokens live in encrypted secret_store)
     youtube_channel_title = Column(String(255), nullable=True)
 
-    # Placeholder for v2 Google Calendar integration
+    # Google Calendar integration metadata (OAuth tokens live in encrypted secret_store)
     google_calendar_sync_enabled = Column(Boolean, default=False, nullable=False)
+    google_calendar_id = Column(String(255), default="primary", nullable=False)
+    google_calendar_name = Column(String(255), nullable=True)
+    google_calendar_email = Column(String(255), nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     thumbnails = relationship("Thumbnail", back_populates="user", cascade="all, delete-orphan")
     schedule_slots = relationship("ScheduleSlot", back_populates="user", cascade="all, delete-orphan")
     upload_records = relationship("UploadRecord", back_populates="user", cascade="all, delete-orphan")
+    course_aliases = relationship("CourseAlias", back_populates="user", cascade="all, delete-orphan")
 
     @property
     def lms_token(self) -> str:
@@ -71,6 +75,8 @@ class SchoolSettings(Base):
     id = Column(Integer, primary_key=True, default=1)
     lms_school_id = Column(String(64), default="", nullable=False)
     shared_youtube_channel_title = Column(String(255), nullable=True)
+    calendar_admin_email = Column(String(255), default="", nullable=False)
+    gemini_api_key_encrypted = Column(Text, default="", nullable=False)  # Fernet, set by admin in the UI
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     updated_by_user_id = Column(Integer, nullable=True)
 
@@ -169,3 +175,34 @@ class UploadRecord(Base):
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
     user = relationship("User", back_populates="upload_records")
+
+
+class CourseAlias(Base):
+    """
+    Persistent mapping from a Google Calendar event title (or recurring series ID) to the canonical
+    YouTube/Playlist course name, SendPulse LMS course ID, thumbnail, or 'ignored' (personal event) flag.
+    """
+    __tablename__ = "course_aliases"
+    __table_args__ = (UniqueConstraint("user_id", "alias_key", name="uq_user_alias_key"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # Normalized lowercase calendar event summary
+    alias_key = Column(String(255), nullable=False, index=True)
+    raw_title = Column(String(255), nullable=False, default="")
+    external_series_id = Column(String(255), nullable=True, index=True)
+
+    # When True, events with this title/series are skipped (non-lesson personal events)
+    is_ignored = Column(Boolean, nullable=False, default=False)
+
+    course_name = Column(String(255), nullable=False, default="")
+    lms_course_id = Column(String(64), nullable=False, default="")
+    thumbnail_id = Column(Integer, ForeignKey("thumbnails.id", ondelete="SET NULL"), nullable=True)
+    color = Column(String(32), nullable=False, default="#3b82f6")
+
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    user = relationship("User", back_populates="course_aliases")
+    thumbnail = relationship("Thumbnail")

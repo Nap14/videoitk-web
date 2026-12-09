@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from datetime import datetime, time, timedelta
@@ -11,7 +12,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
+from app.models.entities import CourseAlias, ScheduleSlot, Thumbnail, UploadRecord, User
+
+logger = logging.getLogger("videoitk.matcher")
 
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -141,7 +144,8 @@ def preview_scanned_folders(
 ) -> List[Dict[str, Any]]:
     """
     Given folder metadata scanned in the teacher's browser (no video bytes sent!),
-    match against teacher's UTC schedule slots, compute Ч1/Ч2 suffixes, and check upload history.
+    match against live Google Calendar events (if enabled, catching one-off reschedules/substitutions)
+    and teacher's weekly ScheduleSlots, compute Ч1/Ч2 suffixes, and check upload history.
     """
     slots = db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).all()
     existing_records = (
@@ -158,8 +162,57 @@ def preview_scanned_folders(
     schedule_tz = user.timezone or "Europe/Kyiv"
     sorted_items = sorted(items, key=lambda x: x.get("folder_name", ""))
 
+    # Pre-parse all recording timestamps so we can batch-fetch live Google Calendar events once
+    rec_dts_by_idx: List[Optional[datetime]] = [
+        parse_zoom_folder_datetime(it.get("folder_name", "").strip(), recording_timezone)
+        for it in sorted_items
+    ]
+    valid_dts = [d for d in rec_dts_by_idx if d is not None]
+
+    calendar_events: List[Dict[str, Any]] = []
+    alias_by_key: Dict[str, CourseAlias] = {}
+    alias_by_series: Dict[str, CourseAlias] = {}
+    thumbs_dicts: List[Dict[str, Any]] = []
+    teacher_surname = ""
+    school_admin_email = ""
+
+    if user.google_calendar_sync_enabled and valid_dts:
+        try:
+            from app.services.calendar_parser import extract_teacher_surname
+            from app.services.google_calendar_service import (
+                fetch_calendar_events,
+                get_effective_calendar_admin_email,
+                get_valid_calendar_credentials,
+            )
+
+            school_admin_email = get_effective_calendar_admin_email(db)
+            creds = get_valid_calendar_credentials(user)
+            if creds:
+                max_dt = max(valid_dts) + timedelta(hours=6)
+                min_dt = max(min(valid_dts) - timedelta(hours=4), max_dt - timedelta(days=60))
+                calendar_events = fetch_calendar_events(
+                    creds=creds,
+                    calendar_id=user.google_calendar_id or "primary",
+                    time_min=min_dt,
+                    time_max=max_dt,
+                )
+                if calendar_events:
+                    aliases = db.query(CourseAlias).filter(CourseAlias.user_id == user.id).all()
+                    alias_by_key = {a.alias_key: a for a in aliases}
+                    alias_by_series = {a.external_series_id: a for a in aliases if a.external_series_id}
+                    thumbs = (
+                        db.query(Thumbnail)
+                        .filter(or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)))
+                        .all()
+                    )
+                    thumbs_dicts = [{"id": t.id, "name": t.name} for t in thumbs]
+                    teacher_surname = extract_teacher_surname(user.name, [s.course_name for s in slots])
+        except Exception:
+            logger.exception("Live Google Calendar lookup failed during preview; falling back to weekly slots")
+            calendar_events = []
+
     parsed_entries: List[Dict[str, Any]] = []
-    slot_groups: Dict[Tuple[str, int], List[int]] = {}
+    slot_groups: Dict[Tuple[str, str], List[int]] = {}
 
     for idx, item in enumerate(sorted_items):
         folder_name = item.get("folder_name", "").strip()
@@ -167,18 +220,63 @@ def preview_scanned_folders(
         size_bytes = int(item.get("size_bytes", 0) or 0)
         local_marker_vid = (item.get("marker_video_id") or "").strip()
 
-        rec_dt = parse_zoom_folder_datetime(folder_name, recording_timezone)
+        rec_dt = rec_dts_by_idx[idx]
         found = find_slot_occurrence(rec_dt, slots) if rec_dt else None
         matched_slot = found[0] if found else None
-        # Matched lessons are dated in the lesson's own timezone (school time) — that's how the LMS
-        # names lessons. Unmatched recordings are shown in the teacher's timezone.
-        if found:
-            sched_dt: Optional[datetime] = found[1]
+
+        cal_match: Optional[Dict[str, Any]] = None
+        if rec_dt and calendar_events:
+            from app.services.google_calendar_service import match_recording_to_live_calendar
+
+            cal_match = match_recording_to_live_calendar(
+                rec_dt=rec_dt,
+                calendar_events=calendar_events,
+                alias_by_key=alias_by_key,
+                alias_by_series=alias_by_series,
+                slots=slots,
+                thumbnails=thumbs_dicts,
+                teacher_surname=teacher_surname,
+                school_admin_email=school_admin_email,
+            )
+
+        match_source: Optional[str] = None
+        calendar_event_title: Optional[str] = None
+        resolved_course_name = ""
+        resolved_lms_id = ""
+        resolved_thumb_id: Optional[int] = None
+        resolved_slot_id: Optional[int] = None
+        resolved_tz = schedule_tz
+
+        if cal_match:
+            sched_dt: Optional[datetime] = cal_match["sched_dt"]
+            resolved_course_name = cal_match["course_name"]
+            resolved_lms_id = cal_match["lms_course_id"]
+            resolved_thumb_id = cal_match["thumbnail_id"]
+            resolved_slot_id = cal_match["matched_slot_id"]
+            resolved_tz = cal_match["timezone"]
+            calendar_event_title = cal_match["event"]["summary"]
+
+            # Backfill LMS ID / thumbnail if weekly slot at same time matches this exact course
+            if matched_slot and matched_slot.course_name == resolved_course_name:
+                resolved_lms_id = resolved_lms_id or matched_slot.lms_course_id
+                resolved_thumb_id = resolved_thumb_id or matched_slot.thumbnail_id
+                resolved_slot_id = resolved_slot_id or matched_slot.id
+                match_source = "calendar"
+            else:
+                match_source = "calendar_rescheduled"
+        elif found and matched_slot:
+            sched_dt = found[1]
+            resolved_course_name = matched_slot.course_name
+            resolved_lms_id = matched_slot.lms_course_id
+            resolved_thumb_id = matched_slot.thumbnail_id
+            resolved_slot_id = matched_slot.id
+            resolved_tz = matched_slot.timezone or schedule_tz
+            match_source = "schedule"
         else:
             sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
 
-        if matched_slot and sched_dt:
-            key = (sched_dt.strftime("%Y-%m-%d %H:%M"), matched_slot.id)
+        if resolved_course_name and sched_dt:
+            key = (sched_dt.strftime("%Y-%m-%d %H:%M"), resolved_course_name)
             slot_groups.setdefault(key, []).append(idx)
 
         parsed_entries.append(
@@ -189,7 +287,14 @@ def preview_scanned_folders(
                 "local_marker_vid": local_marker_vid,
                 "rec_dt": rec_dt,
                 "sched_dt": sched_dt,
-                "slot": matched_slot,
+                "matched": bool(resolved_course_name),
+                "matched_slot_id": resolved_slot_id,
+                "course_name": resolved_course_name,
+                "lms_course_id": resolved_lms_id,
+                "thumbnail_id": resolved_thumb_id,
+                "timezone_used": resolved_tz,
+                "match_source": match_source,
+                "calendar_event_title": calendar_event_title,
             }
         )
 
@@ -203,9 +308,8 @@ def preview_scanned_folders(
 
     results: List[Dict[str, Any]] = []
     for idx, entry in enumerate(parsed_entries):
-        rec_dt: Optional[datetime] = entry["rec_dt"]
-        sched_dt: Optional[datetime] = entry["sched_dt"]
-        slot: Optional[ScheduleSlot] = entry["slot"]
+        rec_dt = entry["rec_dt"]
+        sched_dt = entry["sched_dt"]
         part_suffix = part_suffix_by_idx.get(idx, "")
         folder_name = entry["folder_name"]
 
@@ -222,18 +326,18 @@ def preview_scanned_folders(
         date_display = display_dt.strftime("%d.%m.%Y %H:%M") if display_dt else "Невідома дата"
         youtube_date_part = display_dt.strftime("%d.%m.%Y") if display_dt else ""
 
-        course_name = slot.course_name if slot else (prev.course_name if prev else "")
-        lms_course_id = slot.lms_course_id if slot else (prev.lms_course_id if prev else "")
-        thumbnail_id = slot.thumbnail_id if slot else (prev.thumbnail_id if prev else None)
+        course_name = entry["course_name"] or (prev.course_name if prev else "")
+        lms_course_id = entry["lms_course_id"] or (prev.lms_course_id if prev and not entry["matched"] else "")
+        thumbnail_id = entry["thumbnail_id"] if entry["matched"] else (prev.thumbnail_id if prev else None)
         youtube_title = f"{course_name}/{youtube_date_part}{part_suffix}" if course_name and youtube_date_part else ""
 
-        timezone_used = slot.timezone if slot else schedule_tz
+        timezone_used = entry["timezone_used"]
 
         if not entry["mp4_filename"]:
             status = "no_video"
         elif already_yt_url:
             status = "already_uploaded"
-        elif slot:
+        elif entry["matched"]:
             status = "ready"
         else:
             status = "unmatched"
@@ -246,7 +350,7 @@ def preview_scanned_folders(
                 "recording_dt_iso": rec_dt.isoformat() if rec_dt else "",
                 "lesson_date_str": date_display,
                 "timezone_used": timezone_used,
-                "matched_slot_id": slot.id if slot else None,
+                "matched_slot_id": entry["matched_slot_id"],
                 "course_name": course_name,
                 "part_suffix": part_suffix,
                 "youtube_title": youtube_title,
@@ -257,6 +361,8 @@ def preview_scanned_folders(
                 "lms_status": prev.lms_status if prev else None,
                 "lms_details": prev.lms_details if prev else None,
                 "record_id": prev.id if prev else None,
+                "match_source": entry["match_source"],
+                "calendar_event_title": entry["calendar_event_title"],
             }
         )
 

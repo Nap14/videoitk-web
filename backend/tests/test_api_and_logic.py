@@ -87,9 +87,9 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule(client, make_u
     sched_json = {
         "Monday": {
             "18:00": {
-                "name": "Рибчук/GameSpace/Олена",
+                "name": "Коваленко/GameSpace/Олена",
                 "thumbnail": "GS.png",
-                "lms_course_id": "44988",
+                "lms_course_id": "10101",
                 "duration": 50,
                 "color": "#009f9f",
             }
@@ -155,9 +155,9 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule(client, make_u
     assert len(items) == 2
     assert items[0]["status"] == "ready"
     assert items[0]["part_suffix"] == " Ч1"
-    assert items[0]["youtube_title"] == "Рибчук/GameSpace/Олена/09.11.2026 Ч1"
+    assert items[0]["youtube_title"] == "Коваленко/GameSpace/Олена/09.11.2026 Ч1"
     assert items[1]["part_suffix"] == " Ч2"
-    assert items[1]["youtube_title"] == "Рибчук/GameSpace/Олена/09.11.2026 Ч2"
+    assert items[1]["youtube_title"] == "Коваленко/GameSpace/Олена/09.11.2026 Ч2"
 
 
 def test_large_thumbnail_autocompression_and_sendpulse_buttons(client, make_user) -> None:

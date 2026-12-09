@@ -763,11 +763,35 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                     </td>
 
                     <td className="px-4 py-3 align-top">
-                      <div className="font-semibold text-slate-100">
-                        {row.lesson_date_str}
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                        <span>{row.lesson_date_str}</span>
                         {row.part_suffix && (
-                          <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] text-indigo-300">
+                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] text-indigo-300">
                             {row.part_suffix.trim()}
+                          </span>
+                        )}
+                        {row.match_source === 'calendar_rescheduled' && (
+                          <span
+                            title={
+                              row.calendar_event_title
+                                ? `Розпізнано перенос/заміну з Google Calendar: «${row.calendar_event_title}»`
+                                : 'Розпізнано з Google Calendar (поза тижневою сіткою)'
+                            }
+                            className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200"
+                          >
+                            📅 Перенос
+                          </span>
+                        )}
+                        {row.match_source === 'calendar' && (
+                          <span
+                            title={
+                              row.calendar_event_title
+                                ? `Підтверджено подією в Google Calendar: «${row.calendar_event_title}»`
+                                : 'Підтверджено подією в Google Calendar'
+                            }
+                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                          >
+                            📅 Календар
                           </span>
                         )}
                       </div>

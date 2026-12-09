@@ -28,6 +28,7 @@ from app.services.lms_service import (
     get_school_settings,
     inspect_lms_token,
 )
+from app.services.google_calendar_service import inspect_calendar_status
 from app.services.schedule_matcher import safe_zoneinfo
 from app.services.youtube_service import inspect_youtube_status
 
@@ -77,6 +78,7 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
         "lms_school_id": effective_school_id,
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
         "youtube": inspect_youtube_status(db, user),
+        "calendar": inspect_calendar_status(user, db=db),
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
 
