@@ -257,6 +257,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
             mp4_filename: f.mp4Filename,
             size_bytes: f.sizeBytes,
             marker_video_id: f.markerVideoId,
+            file_mtime_ms: f.lastModified ?? null,
           })),
         }),
       });
@@ -277,16 +278,34 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         const prevByFolder = new Map(prev.map((r) => [r.folder_name, r]));
         return mapped.map((r) => {
           const old = prevByFolder.get(r.folder_name);
-          if (r.course_name || !old?.course_name.trim() || r.status !== 'unmatched') return r;
+          if (!old || r.status !== 'unmatched') return r;
+          let next = r;
+          // a date typed by hand for a video whose name has none
+          if (!hasLessonDate(next) && hasLessonDate(old)) {
+            next = {
+              ...next,
+              lesson_date_iso: old.lesson_date_iso,
+              lesson_date_str: old.lesson_date_str,
+              lesson_day_of_week: old.lesson_day_of_week,
+            };
+          }
+          if (!next.course_name && old.course_name.trim()) {
+            next = {
+              ...next,
+              course_name: old.course_name,
+              lms_course_id: old.lms_course_id,
+              thumbnail_id: old.thumbnail_id,
+              manualCourseMode: old.manualCourseMode,
+            };
+          }
+          if (next === r) return r;
+          const ready = Boolean(next.course_name.trim() && next.mp4_filename && hasLessonDate(next));
+          const datePart = next.lesson_date_str.split(' ')[0] || '';
           return {
-            ...r,
-            course_name: old.course_name,
-            lms_course_id: old.lms_course_id,
-            thumbnail_id: old.thumbnail_id,
-            youtube_title: old.youtube_title,
-            manualCourseMode: old.manualCourseMode,
-            status: 'ready',
-            selected: old.selected,
+            ...next,
+            youtube_title: ready ? `${next.course_name}/${datePart}${next.part_suffix}` : '',
+            status: ready ? 'ready' : next.status,
+            selected: ready && old.selected,
           };
         });
       });
@@ -521,6 +540,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           lms_course_id: row.lms_course_id.trim(),
           thumbnail_id: row.thumbnail_id,
           file_size_bytes: localObj.mp4File.size,
+          file_mtime_ms: localObj.mp4File.lastModified || null,
           mime_type: localObj.mp4File.type || 'video/mp4',
         }),
       });
@@ -686,10 +706,16 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         (r.course_name.trim()
           ? { course_name: r.course_name, lms_course_id: r.lms_course_id, thumbnail_id: r.thumbnail_id, color: '#3b82f6' }
           : { course_name: '', lms_course_id: '', thumbnail_id: null, color: '#3b82f6' });
-      const lessonTime = r.has_time ? r.lesson_date_str.split(' ')[1] || '' : '';
+      // the slot form reads day and time in the header timezone: take them from the recording instant
+      const recMs = r.has_time && r.recording_dt_iso ? Date.parse(r.recording_dt_iso) : NaN;
+      const recLocal = Number.isNaN(recMs) ? null : hhmmInZone(recMs, activeTimezone);
+      const dayOfWeek = recLocal
+        ? DAY_KEYS[new Date(`${recLocal.date}T12:00:00`).getDay()]
+        : r.lesson_day_of_week;
+      const lessonTime = recLocal ? recLocal.hhmm : '';
       const key = r.course_hint
-        ? `${r.lesson_day_of_week}|${normHint(r.course_hint)}`
-        : `${r.lesson_day_of_week}|@${lessonTime}`;
+        ? `${dayOfWeek}|${normHint(r.course_hint)}`
+        : `${dayOfWeek}|@${lessonTime}`;
       if (hiddenMissingKeys.includes(key)) continue;
       const existing = byKey.get(key);
       if (existing) {
@@ -698,8 +724,8 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       }
       let defaultTime = '18:00';
       let timeNote = 'У назві файлу немає часу — вкажіть, о котрій починається урок.';
-      if (r.has_time) {
-        defaultTime = r.lesson_date_str.split(' ')[1] || defaultTime;
+      if (recLocal) {
+        defaultTime = recLocal.hhmm;
         timeNote = 'Час узято з назви папки Zoom.';
       } else {
         const local = localFolders.find((f) => f.folderName === r.folder_name);
@@ -711,7 +737,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       }
       byKey.set(key, {
         key,
-        dayOfWeek: r.lesson_day_of_week,
+        dayOfWeek,
         hint: r.course_hint || '',
         suggestion,
         fileNames: [r.mp4_filename],

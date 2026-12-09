@@ -12,6 +12,12 @@ REPO_URL="$(git config --get remote.origin.url)"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 cd "$(git rev-parse --show-toplevel)"
 
+# Only main goes to production: feature branches are merged first
+if [ "$BRANCH" != "main" ]; then
+  echo "⚠️  Деплой лише з гілки main (зараз: $BRANCH). Злийте зміни в main і запустіть знову." >&2
+  exit 1
+fi
+
 # The server takes code from GitHub, so local commits must be pushed first
 git fetch -q origin "$BRANCH"
 if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$BRANCH")" ]; then
@@ -19,7 +25,9 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$BRANCH")" ]; then
   exit 1
 fi
 if [ -n "$(git status --porcelain -- frontend backend)" ]; then
-  echo "⚠️  Є незакомічені зміни у frontend/ або backend/: на сервер піде версія з GitHub." >&2
+  # the frontend is built from this working tree, so it would not match the code from GitHub
+  echo "⚠️  Є незакомічені зміни у frontend/ або backend/. Закомітьте або сховайте їх (git stash) і запустіть знову." >&2
+  exit 1
 fi
 
 echo "==> 1/5 Збираю фронтенд локально"

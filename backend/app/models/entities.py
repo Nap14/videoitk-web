@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -166,6 +167,9 @@ class UploadRecord(Base):
     youtube_status = Column(String(32), nullable=False, default="pending")
     youtube_details = Column(String(512), nullable=False, default="")
     resumable_upload_url = Column(Text, nullable=True)
+    # Which file was uploaded: tells a new video saved under an old name from the uploaded one
+    file_size_bytes = Column(BigInteger, nullable=True)
+    file_fingerprint = Column(String(64), nullable=True)  # sha256(size:mtime_ms), see file_fingerprint()
 
     lms_lesson_name = Column(String(255), nullable=True)
     lms_status = Column(String(32), nullable=False, default="pending")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -140,6 +141,9 @@ def parse_recording_name(name: str, tz_name: str) -> RecordingName:
         d = date(year, month, day)
     except ValueError:
         return RecordingName(None, None, "")
+    if not 2020 <= d.year <= 2100:
+        # "1.10.2 Unity.mp4" is a version number, not 1 October 2002
+        return RecordingName(None, None, "")
 
     hint = _clean_hint(base[m.end():])
     if m.group(4) is not None:
@@ -254,6 +258,22 @@ def _event_time_by_hint(
     return _best_by_hint(hint, candidates, min_score=0.6)
 
 
+def file_fingerprint(size_bytes: Optional[int], mtime_ms: Optional[int]) -> Optional[str]:
+    """Identity of a video file from its size and modification time (the browser gives no creation date)."""
+    if not size_bytes or size_bytes <= 0 or not mtime_ms or mtime_ms <= 0:
+        return None
+    return hashlib.sha256(f"{int(size_bytes)}:{int(mtime_ms)}".encode()).hexdigest()[:32]
+
+
+def _same_file(rec: UploadRecord, size_bytes: int, fingerprint: Optional[str]) -> bool:
+    """False only when we know the record came from a different file than the one scanned now."""
+    if rec.file_fingerprint and fingerprint:
+        return rec.file_fingerprint == fingerprint
+    if rec.file_size_bytes and size_bytes:
+        return int(rec.file_size_bytes) == int(size_bytes)
+    return True  # uploads made before sizes were stored
+
+
 def _slot_occurrences_around(slot: ScheduleSlot, around: datetime, days: int = 2) -> List[datetime]:
     """Concrete start datetimes (aware, in the slot's own timezone) within ±`days` of `around`."""
     tz = safe_zoneinfo(slot.timezone or "Europe/Kyiv")
@@ -327,10 +347,10 @@ def preview_scanned_folders(
         .order_by(UploadRecord.id.desc())
         .all()
     )
-    existing_by_folder: Dict[str, UploadRecord] = {}
+    # newest first; a reused name may have several records, one per file that carried it
+    records_by_folder: Dict[str, List[UploadRecord]] = {}
     for r in existing_records:
-        if r.folder_name not in existing_by_folder:
-            existing_by_folder[r.folder_name] = r
+        records_by_folder.setdefault(r.folder_name, []).append(r)
 
     schedule_tz = user.timezone or "Europe/Kyiv"
     sorted_items = sorted(items, key=lambda x: x.get("folder_name", ""))
@@ -502,6 +522,7 @@ def preview_scanned_folders(
                 "mp4_filename": mp4_filename,
                 "size_bytes": size_bytes,
                 "local_marker_vid": local_marker_vid,
+                "file_mtime_ms": item.get("file_mtime_ms"),
                 "rec_dt": rec_dt,
                 "sched_dt": sched_dt,
                 "matched": bool(resolved_course_name),
@@ -533,15 +554,6 @@ def preview_scanned_folders(
         part_suffix = part_suffix_by_idx.get(idx, "")
         folder_name = entry["folder_name"]
 
-        prev = existing_by_folder.get(folder_name)
-        marker_vid = entry["local_marker_vid"]
-
-        already_yt_url: Optional[str] = None
-        if marker_vid:
-            already_yt_url = f"https://youtu.be/{marker_vid}"
-        elif prev and prev.youtube_status in ("uploaded", "already_uploaded") and prev.youtube_url:
-            already_yt_url = prev.youtube_url
-
         display_dt = sched_dt or rec_dt
         date_only: Optional[date] = entry["rec_date_only"]
         if display_dt:
@@ -556,6 +568,20 @@ def preview_scanned_folders(
             date_display = "Невідома дата"
             youtube_date_part = ""
             lesson_day = None
+
+        size_now = int(entry["size_bytes"] or 0)
+        fp_now = file_fingerprint(size_now, entry["file_mtime_ms"])
+        prev = next(
+            (r for r in records_by_folder.get(folder_name, []) if _same_file(r, size_now, fp_now)),
+            None,
+        )
+        marker_vid = entry["local_marker_vid"]
+
+        already_yt_url: Optional[str] = None
+        if marker_vid:
+            already_yt_url = f"https://youtu.be/{marker_vid}"
+        elif prev and prev.youtube_status in ("uploaded", "already_uploaded") and prev.youtube_url:
+            already_yt_url = prev.youtube_url
 
         course_name = entry["course_name"] or (prev.course_name if prev else "")
         lms_course_id = entry["lms_course_id"] or (prev.lms_course_id if prev and not entry["matched"] else "")

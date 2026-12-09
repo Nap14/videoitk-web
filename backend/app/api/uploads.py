@@ -17,7 +17,7 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import UploadRecord, User
 from app.services.lms_service import inspect_lms_token
-from app.services.schedule_matcher import preview_scanned_folders
+from app.services.schedule_matcher import file_fingerprint, preview_scanned_folders
 from app.services.youtube_service import (
     apply_post_upload_actions,
     get_valid_youtube_credentials,
@@ -53,6 +53,7 @@ class ScannedFolderItem(BaseModel):
     mp4_filename: str = ""
     size_bytes: int = 0
     marker_video_id: Optional[str] = None
+    file_mtime_ms: Optional[int] = Field(default=None, ge=0)
 
 
 class PreviewRequest(BaseModel):
@@ -70,6 +71,7 @@ class InitUploadRequest(BaseModel):
     lms_course_id: str = ""
     thumbnail_id: Optional[int] = None
     file_size_bytes: int = Field(..., gt=0)
+    file_mtime_ms: Optional[int] = Field(default=None, ge=0)
     mime_type: str = "video/mp4"
 
 
@@ -166,6 +168,8 @@ def init_upload_endpoint(
         youtube_status="uploading",
         lms_status="pending",
         resumable_upload_url=upload_url,
+        file_size_bytes=req.file_size_bytes,
+        file_fingerprint=file_fingerprint(req.file_size_bytes, req.file_mtime_ms),
     )
     db.add(rec)
     db.commit()

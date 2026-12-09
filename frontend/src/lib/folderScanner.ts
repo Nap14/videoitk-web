@@ -15,7 +15,10 @@ export interface LocalZoomFolder {
 }
 
 const MARKER_FILE = '.uploaded_to_youtube';
-/** In the chosen folder: { "<video file name>": "<youtube video id>" } for loose videos */
+/**
+ * In the chosen folder, for loose videos: { "<file name>": { "id": "<youtube id>", "size": <bytes> } }.
+ * The size tells a new video saved under an old name ("Blender.mp4" next week) from the uploaded one.
+ */
 const LOOSE_MARKERS_FILE = '.uploaded_to_youtube.json';
 
 const isVideoFile = (name: string) => /\.(mp4|m4v|mov)$/i.test(name);
@@ -23,23 +26,36 @@ const isVideoFile = (name: string) => /\.(mp4|m4v|mov)$/i.test(name);
 /** Zoom names a lesson folder "2026-12-07 18.00.00 Topic": such a folder is one lesson, not a set of videos */
 const looksLikeZoomLessonFolder = (name: string) => /^\d{4}-\d{2}-\d{2}\s+\d{2}[.:-]\d{2}/.test(name);
 
-function parseLooseMarkers(text: string): Record<string, string> {
+type LooseMarker = { id: string; size?: number };
+
+function parseLooseMarkers(text: string): Record<string, LooseMarker> {
+  const out: Record<string, LooseMarker> = {};
   try {
     const data = JSON.parse(text);
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      return Object.fromEntries(
-        Object.entries(data).filter((e): e is [string, string] => typeof e[1] === 'string')
-      );
+      for (const [name, v] of Object.entries(data)) {
+        if (typeof v === 'string') out[name] = { id: v };
+        else if (v && typeof v === 'object' && typeof (v as LooseMarker).id === 'string') {
+          const m = v as LooseMarker;
+          out[name] = { id: m.id, size: typeof m.size === 'number' ? m.size : undefined };
+        }
+      }
     }
   } catch {
     // ignore broken marker file
   }
-  return {};
+  return out;
+}
+
+function looseMarkerId(markers: Record<string, LooseMarker>, file: File): string | null {
+  const m = markers[file.name];
+  if (!m || (m.size !== undefined && m.size !== file.size)) return null;
+  return m.id;
 }
 
 function looseFolder(
   file: File,
-  markers: Record<string, string>,
+  markers: Record<string, LooseMarker>,
   parentDirHandle?: FileSystemDirectoryHandle
 ): LocalZoomFolder {
   return {
@@ -47,7 +63,7 @@ function looseFolder(
     mp4File: file,
     mp4Filename: file.name,
     sizeBytes: file.size,
-    markerVideoId: markers[file.name] || null,
+    markerVideoId: looseMarkerId(markers, file),
     isLooseFile: true,
     lastModified: file.lastModified,
     parentDirHandle,
@@ -108,7 +124,7 @@ export async function scanDirectoryHandle(
 ): Promise<{ rootName: string; folders: LocalZoomFolder[] }> {
   const results: LocalZoomFolder[] = [];
   const looseFiles: File[] = [];
-  let looseMarkers: Record<string, string> = {};
+  let looseMarkers: Record<string, LooseMarker> = {};
 
   const entriesIter = (
     rootHandle as unknown as {
@@ -407,7 +423,7 @@ async function markLooseFile(
     }
     const markerHandle = await dir.getFileHandle(LOOSE_MARKERS_FILE, { create: true });
     const markers = parseLooseMarkers(await (await markerHandle.getFile()).text());
-    markers[folder.folderName] = videoId;
+    markers[folder.folderName] = { id: videoId, size: folder.sizeBytes };
     const writable = await (markerHandle as unknown as WritableHandle).createWritable();
     await writable.write(JSON.stringify(markers, null, 2));
     await writable.close();

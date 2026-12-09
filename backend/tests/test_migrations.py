@@ -71,7 +71,7 @@ def test_upgrade_tolerates_invites_table_created_by_create_all(tmp_path) -> None
 
     command.upgrade(cfg, "head")
     con = sqlite3.connect(db)
-    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0004_school_gemini_key"
+    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0005_upload_file_fingerprint"
     idx = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE tbl_name='invites' AND type='index'")}
     assert {"ix_invites_id", "ix_invites_token_hash"} <= idx
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
