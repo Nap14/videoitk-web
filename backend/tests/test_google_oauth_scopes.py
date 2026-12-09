@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from urllib.parse import parse_qs, urlparse
 
@@ -7,8 +9,9 @@ import pytest
 import requests
 from google_auth_oauthlib.flow import Flow
 
-from app.services import youtube_service
-from app.services.google_oauth import MissingScopeError, fetch_credentials
+from app.core.security import decode_purpose_token
+from app.services import google_calendar_service, youtube_service
+from app.services.google_oauth import MissingScopeError, fetch_credentials, pkce_verifier_from_state
 
 YT = "https://www.googleapis.com/auth/youtube"
 CAL = "https://www.googleapis.com/auth/calendar.readonly"
@@ -67,7 +70,58 @@ def test_unticked_required_scope_is_rejected(monkeypatch) -> None:
 def test_youtube_auth_url_does_not_merge_previously_granted_scopes(monkeypatch) -> None:
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
-    url = youtube_service.build_oauth_authorization_url("https://example.test/cb", "state")
+    url = youtube_service.build_oauth_authorization_url("https://example.test/cb", "state", code_verifier="v" * 50)
     qs = parse_qs(urlparse(url).query)
     assert "include_granted_scopes" not in qs
     assert qs["scope"] == [YT]
+
+
+@pytest.mark.parametrize(
+    "prefix,purpose,exchange_mod,exchange_fn",
+    [
+        ("/api/youtube", "oauth_state", "app.api.youtube", "exchange_oauth_code"),
+        ("/api/calendar", "calendar_oauth_state", "app.api.calendar", "exchange_calendar_oauth_code"),
+    ],
+)
+def test_pkce_verifier_survives_from_start_to_callback(
+    client, make_user, monkeypatch, prefix, purpose, exchange_mod, exchange_fn
+) -> None:
+    """Google demands the PKCE code_verifier at the exchange ("Missing code verifier" otherwise)."""
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
+    hdr = make_user(role="teacher")
+
+    start = client.get(f"{prefix}/oauth/start", headers=hdr).json()
+    qs = parse_qs(urlparse(start["auth_url"]).query)
+    state = qs["state"][0]
+    payload = decode_purpose_token(state, purpose)
+    verifier = pkce_verifier_from_state(payload)
+    assert verifier and verifier not in state  # carried encrypted, never in clear text
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    assert qs["code_challenge"] == [challenge] and qs["code_challenge_method"] == ["S256"]
+
+    seen = {}
+    monkeypatch.setattr(
+        f"{exchange_mod}.{exchange_fn}",
+        lambda db, user, code, redirect_uri, code_verifier: seen.update(code_verifier=code_verifier),
+    )
+    r = client.get(f"{prefix}/oauth/callback", params={"state": state, "code": "abc"}, follow_redirects=False)
+    assert r.status_code in (302, 307)
+    assert seen["code_verifier"] == verifier
+
+
+def test_exchange_sends_code_verifier_to_google(monkeypatch) -> None:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
+    sent = {}
+
+    def fake_fetch(flow, code, required):  # type: ignore[no-untyped-def]
+        sent["verifier"] = flow.code_verifier
+        raise MissingScopeError("stop here")
+
+    monkeypatch.setattr(google_calendar_service, "fetch_credentials", fake_fetch)
+    with pytest.raises(MissingScopeError):
+        google_calendar_service.exchange_calendar_oauth_code(
+            None, None, code="c", redirect_uri="https://example.test/cb", code_verifier="x" * 60  # type: ignore[arg-type]
+        )
+    assert sent["verifier"] == "x" * 60

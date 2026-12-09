@@ -1,14 +1,32 @@
 """Shared helpers for the Google OAuth code exchange (YouTube and Google Calendar use one OAuth client)."""
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Set
+import secrets
+from typing import Any, Dict, Iterable, Mapping, Set
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
+from app.core.secret_store import decrypt_str, encrypt_str
+
 
 class MissingScopeError(ValueError):
     """The user unticked the permission we asked for on Google's consent screen."""
+
+
+def pkce_state_fields() -> tuple[str, Dict[str, str]]:
+    """
+    PKCE: a fresh code_verifier for one login. google-auth-oauthlib sends its hash with the authorization
+    URL, and Google then demands the verifier itself at the code exchange, which runs in another request.
+    We carry it inside the signed `state` token, encrypted so it is never visible in URLs or browser history.
+    Returns (verifier, extra state payload).
+    """
+    verifier = secrets.token_urlsafe(64)  # ~86 chars; RFC 7636 allows 43-128
+    return verifier, {"cv": encrypt_str(verifier)}
+
+
+def pkce_verifier_from_state(payload: Mapping[str, Any]) -> str:
+    return decrypt_str(str(payload.get("cv") or ""))
 
 
 def granted_scopes(token: Mapping[str, Any]) -> Set[str]:

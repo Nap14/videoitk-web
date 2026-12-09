@@ -33,7 +33,7 @@ from app.services.google_calendar_service import (
     set_gemini_api_key,
     upsert_course_alias,
 )
-from app.services.google_oauth import MissingScopeError
+from app.services.google_oauth import MissingScopeError, pkce_state_fields, pkce_verifier_from_state
 from app.services.lms_service import get_school_settings
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
@@ -178,13 +178,14 @@ def start_calendar_oauth(
     user: User = Depends(get_current_user),
 ) -> Dict[str, str]:
     redirect_uri = _redirect_uri(request)
+    verifier, pkce = pkce_state_fields()
     state = create_purpose_token(
         "calendar_oauth_state",
-        {"uid": user.id, "ret": safe_return_url(frontend_return_url)},
+        {"uid": user.id, "ret": safe_return_url(frontend_return_url), **pkce},
         OAUTH_STATE_TTL_SECONDS,
     )
     try:
-        auth_url = build_calendar_oauth_url(redirect_uri=redirect_uri, state=state)
+        auth_url = build_calendar_oauth_url(redirect_uri=redirect_uri, state=state, code_verifier=verifier)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
@@ -221,7 +222,9 @@ def calendar_oauth_callback(
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
     try:
-        exchange_calendar_oauth_code(db, user, code=code, redirect_uri=_redirect_uri(request))
+        exchange_calendar_oauth_code(
+            db, user, code=code, redirect_uri=_redirect_uri(request), code_verifier=pkce_verifier_from_state(payload)
+        )
     except MissingScopeError:
         logger.warning("Calendar OAuth: user %s did not grant the calendar scope", user.id)
         return RedirectResponse(url=f"{ret}{sep}calendar=scope")

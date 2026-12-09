@@ -99,7 +99,7 @@ def inspect_youtube_status(db: Session, user: User) -> Dict[str, Any]:
     }
 
 
-def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
+def build_oauth_authorization_url(redirect_uri: str, state: str, code_verifier: str) -> str:
     cs = get_effective_client_secret_dict()
     if not cs:
         raise ValueError("Google OAuth не налаштовано на сервері")
@@ -109,7 +109,7 @@ def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
         raise ValueError("Невірний формат client_secret (очікується ключ 'web' або 'installed')")
 
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
-    flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES, state=state)
+    flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES, state=state, code_verifier=code_verifier)
     flow.redirect_uri = redirect_uri
     auth_url, _ = flow.authorization_url(
         access_type="offline",
@@ -118,14 +118,14 @@ def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
     return auth_url
 
 
-def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str) -> str:
+def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str, code_verifier: str) -> str:
     cs = get_effective_client_secret_dict()
     if not cs:
         raise ValueError("Google OAuth не налаштовано на сервері")
 
     inner = cs.get("web") or cs.get("installed")
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
-    flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES)
+    flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES, code_verifier=code_verifier)
     flow.redirect_uri = redirect_uri
     creds = fetch_credentials(flow, code, YOUTUBE_SCOPES)
 
