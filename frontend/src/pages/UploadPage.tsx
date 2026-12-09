@@ -44,6 +44,8 @@ import { uploadVideoResumable } from '../lib/youtubeUploader';
 interface UploadPageProps {
   activeTimezone: string;
   onLmsHealthChange: (health: LmsHealth) => void;
+  /** The page stays mounted while other tabs are open (an upload must survive that); false = hidden. */
+  active?: boolean;
 }
 
 interface EditableRow extends PreviewItem {
@@ -161,6 +163,7 @@ function parseCsvLines(text: string): string[][] {
 export const UploadPage: React.FC<UploadPageProps> = ({
   activeTimezone,
   onLmsHealthChange,
+  active = true,
 }) => {
   const [mode, setMode] = useState<'1' | '2' | '3'>('1');
   const [rootFolderName, setRootFolderName] = useState<string>('');
@@ -244,6 +247,41 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       // ignore
     }
   };
+
+  // Back from another tab (e.g. a lesson was added in «Розклад»): refresh courses and the match,
+  // keeping what the teacher typed. Never during an upload: the rows are in use.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const cameBack = active && !wasActive.current;
+    wasActive.current = active;
+    if (!cameBack || running) return;
+    void loadCourses();
+    if (localFolders.length > 0) void buildPreview(localFolders, activeTimezone, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  // While uploading: warn before closing/reloading the page, and hold a Web Lock so the browser does
+  // not freeze or discard this tab when the teacher switches to another browser tab.
+  useEffect(() => {
+    if (!running) return;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    navigator.locks?.request('videoitk-upload', () => held).catch(() => undefined);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    const prevTitle = document.title;
+    document.title = '⬆ Іде завантаження — VideoITK';
+    return () => {
+      release();
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.title = prevTitle;
+    };
+  }, [running]);
 
   const buildPreview = async (scanned: LocalZoomFolder[], tz: string, keepEdits = false) => {
     setScanning(true);
