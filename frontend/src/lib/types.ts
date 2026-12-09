@@ -85,6 +85,17 @@ export interface CalendarSyncPreviewResponse {
   lms_courses: LmsCourseOption[];
   lms_warning: string | null;
   items: CalendarSyncPreviewItem[];
+  /** Synced slots whose Google Calendar series has ended (deleted / cancelled / no more occurrences). */
+  removed_slots: CalendarRemovedSlot[];
+}
+
+export interface CalendarRemovedSlot {
+  slot_id: number;
+  course_name: string;
+  school_day_of_week: string;
+  school_start_time: string;
+  duration_minutes: number;
+  reason: string;
 }
 
 export interface CourseAliasItem {

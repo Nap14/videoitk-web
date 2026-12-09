@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import type {
+  CalendarRemovedSlot,
   CalendarSyncPreviewItem,
   CalendarSyncPreviewResponse,
   LmsCourseOption,
@@ -47,13 +48,15 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState('');
-  const [previewMeta, setPreviewMeta] = useState<Omit<CalendarSyncPreviewResponse, 'items'> | null>(
+  const [previewMeta, setPreviewMeta] = useState<Omit<CalendarSyncPreviewResponse, 'items' | 'removed_slots'> | null>(
     null
   );
   const [rows, setRows] = useState<EditableSyncRow[]>([]);
   const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
   const [replaceEntireSchedule, setReplaceEntireSchedule] = useState(false);
   const [showUnchanged, setShowUnchanged] = useState(false);
+  // Slots whose calendar series has ended; `remove` = the teacher agrees to delete it on apply
+  const [removedSlots, setRemovedSlots] = useState<(CalendarRemovedSlot & { remove: boolean })[]>([]);
 
   const fetchPreview = async (offset: number, useAi = true) => {
     setLoading(true);
@@ -63,8 +66,9 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         method: 'POST',
         body: JSON.stringify({ week_offset: offset, use_ai: useAi }),
       });
-      const { items, ...meta } = res;
+      const { items, removed_slots, ...meta } = res;
       setPreviewMeta(meta);
+      setRemovedSlots((removed_slots || []).map((s) => ({ ...s, remove: true })));
       setLmsCourses(res.lms_courses || []);
       setRows(
         (items || []).map((it) => ({
@@ -125,11 +129,13 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         aliases_saved: number;
         slots_created: number;
         slots_updated: number;
+        slots_deleted: number;
         ignored: number;
       }>('/api/calendar/sync-apply', {
         method: 'POST',
         body: JSON.stringify({
           replace_entire_schedule: replaceEntireSchedule,
+          delete_slot_ids: removedSlots.filter((s) => s.remove).map((s) => s.slot_id),
           items: rows.map((r) => ({
             raw_title: r.raw_title,
             series_id: r.series_id,
@@ -146,7 +152,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         }),
       });
       await onApplied(
-        `Синхронізовано з Google Calendar: створено уроків — ${res.slots_created}, оновлено — ${res.slots_updated}, збережено еліасів — ${res.aliases_saved}`
+        `Синхронізовано з Google Calendar: створено уроків — ${res.slots_created}, оновлено — ${res.slots_updated}, видалено — ${res.slots_deleted}, збережено еліасів — ${res.aliases_saved}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка збереження розкладу');
@@ -188,6 +194,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   // Unchanged rows stay in `rows` and are still sent on apply (a no-op for them), so hiding them can never
   // drop a slot, even with "replace entire schedule". They are only hidden from the table.
   const unchangedCount = rows.filter((r) => r.unchanged).length;
+  const deleteCount = removedSlots.filter((s) => s.remove).length;
   const activeLessonCount = rows.filter((r) => !r.is_ignored && r.include_in_schedule && !r.unchanged).length;
   const ignoredCount = rows.filter((r) => r.is_ignored && !r.unchanged).length;
 
@@ -539,6 +546,44 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
               </table>
             </div>
           )}
+
+          {!loading && removedSlots.length > 0 && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/5">
+              <div className="flex items-center gap-2 border-b border-rose-500/30 px-4 py-2.5 text-xs font-semibold text-rose-200">
+                <AlertTriangle className="h-4 w-4 text-rose-400" />
+                Більше немає в Google Calendar: {removedSlots.length}
+                <span className="font-normal text-rose-200/70">
+                  (серія закінчилася або подію видалено; разові пропуски сюди не потрапляють)
+                </span>
+              </div>
+              <ul className="divide-y divide-rose-500/15">
+                {removedSlots.map((s) => (
+                  <li key={s.slot_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs">
+                    <label className="flex items-center gap-2 text-rose-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={s.remove}
+                        onChange={(e) =>
+                          setRemovedSlots((prev) =>
+                            prev.map((x) => (x.slot_id === s.slot_id ? { ...x, remove: e.target.checked } : x))
+                          )
+                        }
+                        className="rounded border-rose-500/50 bg-slate-950 text-rose-500"
+                      />
+                      Видалити
+                    </label>
+                    <span className="font-mono text-slate-200">
+                      {DAY_LABELS_UK[s.school_day_of_week] || s.school_day_of_week} {s.school_start_time}
+                    </span>
+                    <span className={s.remove ? 'text-white line-through decoration-rose-400' : 'text-white'}>
+                      {s.course_name}
+                    </span>
+                    <span className="text-slate-400">{s.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -563,13 +608,13 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={loading || applying || rows.length === 0}
+              disabled={loading || applying || (rows.length === 0 && deleteCount === 0)}
               onClick={handleApply}
               className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               {applying
                 ? 'Збереження...'
-                : `Застосувати (${activeLessonCount}) та зберегти еліаси`}
+                : `Застосувати (${activeLessonCount})${deleteCount ? ` · видалити ${deleteCount}` : ''} та зберегти еліаси`}
             </button>
           </div>
         </div>

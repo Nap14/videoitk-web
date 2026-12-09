@@ -9,6 +9,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -346,6 +347,63 @@ def fetch_calendar_events(
     return events
 
 
+def calendar_series_end_reason(
+    creds: Credentials,
+    calendar_id: str,
+    series_id: str,
+    from_dt: datetime,
+) -> Optional[str]:
+    """
+    Why a calendar series no longer produces lessons from `from_dt` on, or None if it still does.
+    A series missing from one week is NOT enough (one-off cancellation, holidays): we ask Google whether the
+    event was deleted / cancelled, or has no remaining occurrences from this week on.
+    Any other API error -> None (never propose deleting a slot on a guess).
+    """
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    ev: Optional[Dict[str, Any]] = None
+    cal = calendar_id or "primary"
+    # The teacher may have switched calendars since the slot was linked: look in "primary" too before
+    # concluding the event is gone.
+    for candidate in dict.fromkeys([cal, "primary"]):
+        try:
+            ev = service.events().get(calendarId=candidate, eventId=series_id).execute()
+            cal = candidate
+            break
+        except HttpError as exc:
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            if status not in (404, 410):
+                return None
+        except Exception:
+            logger.warning("Calendar series check failed for %s", series_id, exc_info=True)
+            return None
+    if ev is None:
+        return "Подію видалено з Google Calendar"
+
+    if ev.get("status") == "cancelled":
+        return "Подію скасовано в Google Calendar"
+
+    t_min = from_dt.astimezone(safe_zoneinfo("UTC")).isoformat()
+    try:
+        if ev.get("recurrence"):
+            res = (
+                service.events()
+                .instances(calendarId=cal, eventId=series_id, timeMin=t_min, maxResults=1, showDeleted=False)
+                .execute()
+            )
+            if not (res.get("items") or []):
+                return "Серія подій у Google Calendar закінчилася"
+            return None
+    except Exception:
+        logger.warning("Calendar instances check failed for %s", series_id, exc_info=True)
+        return None
+
+    # A single (non-recurring) event: gone once it is entirely in the past
+    end_dt = _parse_gcal_datetime(str((ev.get("end") or {}).get("dateTime") or ""))
+    if end_dt and end_dt < from_dt:
+        return "Разова подія вже минула, повторень у Google Calendar немає"
+    return None
+
+
 def _load_user_thumbnails_dicts(db: Session, user: User) -> List[Dict[str, Any]]:
     thumbs = (
         db.query(Thumbnail)
@@ -681,6 +739,33 @@ def build_weekly_sync_preview(
         )
     )
 
+    # Slots linked to a calendar series that has ended -> offer to delete them. Only slots that were synced
+    # with the calendar (have a series id); manually created slots are never proposed.
+    week_series_ids = {ev["series_id"] for ev in raw_events}
+    removed_slots: List[Dict[str, Any]] = []
+    end_reason_by_series: Dict[str, Optional[str]] = {}
+    for s in slots:
+        sid = s.external_event_series_id
+        if not sid or sid in week_series_ids:
+            continue
+        if sid not in end_reason_by_series:
+            end_reason_by_series[sid] = calendar_series_end_reason(
+                creds, user.google_calendar_id or "primary", sid, week_start
+            )
+        reason = end_reason_by_series[sid]
+        if reason:
+            removed_slots.append(
+                {
+                    "slot_id": s.id,
+                    "course_name": s.course_name,
+                    "school_day_of_week": s.day_of_week,
+                    "school_start_time": time_to_hhmm(s.start_time),
+                    "duration_minutes": s.duration_minutes,
+                    "reason": reason,
+                }
+            )
+    removed_slots.sort(key=lambda x: (DAYS_ORDER.index(x["school_day_of_week"]) if x["school_day_of_week"] in DAYS_ORDER else 9, x["school_start_time"]))
+
     return {
         "calendar_id": user.google_calendar_id or "primary",
         "calendar_name": user.google_calendar_name or "Основний календар",
@@ -693,6 +778,7 @@ def build_weekly_sync_preview(
         "lms_courses": lms_courses,
         "lms_warning": lms_warning,
         "items": preview_items,
+        "removed_slots": removed_slots,
     }
 
 
@@ -747,6 +833,7 @@ def apply_calendar_sync(
     user: User,
     items: Sequence[Dict[str, Any]],
     replace_entire_schedule: bool = False,
+    delete_slot_ids: Sequence[int] = (),
 ) -> Dict[str, int]:
     valid_thumb_ids = {
         t.id
@@ -758,6 +845,19 @@ def apply_calendar_sync(
 
     if replace_entire_schedule:
         db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
+        db.flush()
+
+    slots_deleted = 0
+    if delete_slot_ids and not replace_entire_schedule:
+        slots_deleted = (
+            db.query(ScheduleSlot)
+            .filter(
+                ScheduleSlot.user_id == user.id,
+                ScheduleSlot.id.in_([int(i) for i in delete_slot_ids]),
+                ScheduleSlot.external_event_series_id.isnot(None),
+            )
+            .delete(synchronize_session=False)
+        )
         db.flush()
 
     aliases_saved = 0
@@ -849,6 +949,7 @@ def apply_calendar_sync(
         "aliases_saved": aliases_saved,
         "slots_created": slots_created,
         "slots_updated": slots_updated,
+        "slots_deleted": slots_deleted,
         "ignored": ignored_count,
     }
 
