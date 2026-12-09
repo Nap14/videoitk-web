@@ -445,7 +445,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="text-xs font-semibold text-slate-200">Google Cloud OAuth client</div>
                   <div className="mt-0.5 text-[11px] text-slate-400">
                     {user.youtube.has_client_secret ? (
-                      <>Задано на сервері ✓ (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> у .env)</>
+                      'Задано на сервері ✓'
                     ) : (
                       <>
                         Не задано. Впишіть <code>GOOGLE_CLIENT_ID</code> і <code>GOOGLE_CLIENT_SECRET</code> у файл
