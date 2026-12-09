@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Calendar, Download, Plus, Trash2, Upload, X } from 'lucide-react';
+import { BookmarkCheck, Calendar, Download, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { AliasesModal } from '../components/AliasesModal';
+import { CalendarSyncModal } from '../components/CalendarSyncModal';
 import { ApiError, apiFetch, getStoredToken } from '../lib/api';
-import type { ScheduleSlotItem, ThumbnailItem } from '../lib/types';
+import type {
+  CalendarStatus,
+  LmsCourseOption,
+  ScheduleSlotItem,
+  ThumbnailItem,
+} from '../lib/types';
 
 const DAYS = [
   { key: 'Monday', label: 'Понеділок', short: 'Пн' },
@@ -31,32 +38,45 @@ const COLOR_SWATCHES = [
 
 interface SchedulePageProps {
   activeTimezone: string;
+  calendarStatus?: CalendarStatus;
+  onNavigateSettings?: () => void;
 }
 
-export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) => {
+export const SchedulePage: React.FC<SchedulePageProps> = ({
+  activeTimezone,
+  calendarStatus,
+  onNavigateSettings,
+}) => {
   const [slots, setSlots] = useState<ScheduleSlotItem[]>([]);
   const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
+  const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
   const [scheduleTz, setScheduleTz] = useState(activeTimezone || 'Europe/Kyiv');
   const [editing, setEditing] = useState<{
     slot?: ScheduleSlotItem;
     defaultDay?: string;
     defaultTime?: string;
   } | null>(null);
+  const [showCalendarSync, setShowCalendarSync] = useState(false);
+  const [showAliases, setShowAliases] = useState(false);
   const [message, setMessage] = useState('');
   const [draggingSlotId, setDraggingSlotId] = useState<number | null>(null);
   const [dragTarget, setDragTarget] = useState<{ day: string; hour: string } | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const loadData = async () => {
-    const [schedRes, thumbRes] = await Promise.all([
+    const [schedRes, thumbRes, lmsRes] = await Promise.all([
       apiFetch<{ timezone: string; slots: ScheduleSlotItem[] }>(
         `/api/schedule?tz=${encodeURIComponent(activeTimezone)}`
       ),
       apiFetch<{ thumbnails: ThumbnailItem[] }>('/api/thumbnails'),
+      apiFetch<{ courses: LmsCourseOption[] }>('/api/lms/courses').catch(() => ({
+        courses: [],
+      })),
     ]);
     setSlots(schedRes.slots || []);
     setScheduleTz(schedRes.timezone || activeTimezone);
     setThumbnails(thumbRes.thumbnails || []);
+    setLmsCourses(lmsRes.courses || []);
   };
 
   useEffect(() => {
@@ -164,6 +184,36 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (calendarStatus?.connected) {
+                setShowCalendarSync(true);
+              } else if (onNavigateSettings) {
+                onNavigateSettings();
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+            title={
+              calendarStatus?.connected
+                ? `Підключено календар: ${calendarStatus.calendar_name || 'Основний'}`
+                : 'Перейти в Налаштування для підключення Google Calendar'
+            }
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-indigo-300" />
+            {calendarStatus?.connected ? 'Синхронізувати з Календарем' : 'Підключити Google Calendar'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAliases(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            title="Переглянути збережені еліаси та ігноровані події"
+          >
+            <BookmarkCheck className="h-3.5 w-3.5 text-emerald-400" />
+            Еліаси
+          </button>
+
           <input
             ref={importRef}
             type="file"
@@ -177,7 +227,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
             className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             <Upload className="h-3.5 w-3.5 text-indigo-400" />
-            Імпорт schedule.json
+            Імпорт JSON
           </button>
 
           <button
@@ -186,7 +236,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
             className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             <Download className="h-3.5 w-3.5 text-slate-400" />
-            Експорт JSON
+            Експорт
           </button>
 
           <button
@@ -357,12 +407,29 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activeTimezone }) =>
           defaultTime={editing.defaultTime}
           activeTimezone={activeTimezone}
           thumbnails={thumbnails}
+          lmsCourses={lmsCourses}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null);
             await loadData();
           }}
         />
+      )}
+
+      {showCalendarSync && (
+        <CalendarSyncModal
+          thumbnails={thumbnails}
+          onClose={() => setShowCalendarSync(false)}
+          onApplied={async (summaryMsg) => {
+            setShowCalendarSync(false);
+            setMessage(summaryMsg);
+            await loadData();
+          }}
+        />
+      )}
+
+      {showAliases && (
+        <AliasesModal thumbnails={thumbnails} onClose={() => setShowAliases(false)} />
       )}
     </div>
   );
@@ -399,6 +466,7 @@ const LessonModal: React.FC<{
   defaultTime?: string;
   activeTimezone: string;
   thumbnails: ThumbnailItem[];
+  lmsCourses: LmsCourseOption[];
   onClose: () => void;
   onSaved: () => Promise<void>;
 }> = ({
@@ -407,6 +475,7 @@ const LessonModal: React.FC<{
   defaultTime = '18:00',
   activeTimezone,
   thumbnails,
+  lmsCourses,
   onClose,
   onSaved,
 }) => {
@@ -571,7 +640,7 @@ const LessonModal: React.FC<{
                 required
                 value={courseName}
                 onChange={(e) => setCourseName(e.target.value)}
-                placeholder="Напр: Roblox/пн-ср/Николенко"
+                placeholder="Напр: Roblox/пн-ср/Шевченко"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
               />
             </div>
@@ -584,9 +653,23 @@ const LessonModal: React.FC<{
                 type="text"
                 value={lmsCourseId}
                 onChange={(e) => setLmsCourseId(e.target.value)}
-                placeholder="Напр: 51771"
+                placeholder="Напр: 10203"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500"
               />
+              {lmsCourses.length > 0 && (
+                <select
+                  value={lmsCourses.some((c) => c.id === lmsCourseId) ? lmsCourseId : ''}
+                  onChange={(e) => setLmsCourseId(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
+                >
+                  <option value="">— Або оберіть зі списку курсів LMS ({lmsCourses.length}) —</option>
+                  {lmsCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.id})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 

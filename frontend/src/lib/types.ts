@@ -18,6 +18,87 @@ export interface YoutubeStatus {
   channel_title: string | null;
 }
 
+export interface CalendarStatus {
+  connected: boolean;
+  has_client_secret: boolean;
+  has_gemini_key: boolean;
+  school_admin_email: string;
+  sync_enabled: boolean;
+  calendar_id: string;
+  calendar_name: string | null;
+  account_email: string | null;
+  redirect_uri_hint?: string | null;
+  youtube_redirect_uri_hint?: string | null;
+}
+
+export interface GoogleCalendarOption {
+  id: string;
+  summary: string;
+  primary: boolean;
+  recommended: boolean;
+  background_color: string;
+  access_role: string;
+}
+
+export interface LmsCourseOption {
+  id: string;
+  name: string;
+  status?: string;
+}
+
+export interface CalendarSyncPreviewItem {
+  event_id: string;
+  series_id: string;
+  is_recurring: boolean;
+  raw_title: string;
+  alias_key: string;
+  creator_email: string;
+  event_date: string;
+  day_of_week: string;
+  start_time: string;
+  school_day_of_week: string;
+  school_start_time: string;
+  duration_minutes: number;
+  is_ignored: boolean;
+  course_name: string;
+  lms_course_id: string;
+  lms_course_name: string | null;
+  thumbnail_id: number | null;
+  color: string;
+  match_method: 'alias' | 'existing_slot' | 'ai' | 'heuristic';
+  action: 'create' | 'update' | 'replace' | 'skip';
+  existing_slot_id: number | null;
+  conflict_course_name: string | null;
+}
+
+export interface CalendarSyncPreviewResponse {
+  calendar_id: string;
+  calendar_name: string;
+  week_start: string;
+  week_end: string;
+  timezone: string;
+  school_timezone: string;
+  ai_available: boolean;
+  ai_used: boolean;
+  lms_courses: LmsCourseOption[];
+  lms_warning: string | null;
+  items: CalendarSyncPreviewItem[];
+}
+
+export interface CourseAliasItem {
+  id: number;
+  alias_key: string;
+  raw_title: string;
+  external_series_id: string | null;
+  is_ignored: boolean;
+  course_name: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  thumbnail_name: string | null;
+  color: string;
+  updated_at: string | null;
+}
+
 export interface UserProfile {
   id: number;
   email: string;
@@ -29,6 +110,7 @@ export interface UserProfile {
   lms_school_id: string;
   lms_health: LmsHealth;
   youtube: YoutubeStatus;
+  calendar: CalendarStatus;
   created_at: string | null;
 }
 
@@ -90,6 +172,8 @@ export interface PreviewItem {
   lms_status: string | null;
   lms_details: string | null;
   record_id: number | null;
+  match_source?: 'calendar_rescheduled' | 'calendar' | 'schedule' | null;
+  calendar_event_title?: string | null;
 }
 
 export interface UploadRecordItem {

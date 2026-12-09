@@ -71,7 +71,19 @@ def test_upgrade_tolerates_invites_table_created_by_create_all(tmp_path) -> None
 
     command.upgrade(cfg, "head")
     con = sqlite3.connect(db)
-    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002_local_time_slots"
+    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0004_school_gemini_key"
     idx = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE tbl_name='invites' AND type='index'")}
     assert {"ix_invites_id", "ix_invites_token_hash"} <= idx
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "course_aliases" in tables
+    u_cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
+    assert {"google_calendar_id", "google_calendar_name", "google_calendar_email"} <= u_cols
+    ss_cols = {r[1] for r in con.execute("PRAGMA table_info(school_settings)")}
+    assert "calendar_admin_email" in ss_cols
+    con.close()
+
+    command.downgrade(cfg, "0002_local_time_slots")
+    con = sqlite3.connect(db)
+    tables_after = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "course_aliases" not in tables_after
     con.close()

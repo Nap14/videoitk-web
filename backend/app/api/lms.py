@@ -97,6 +97,38 @@ def update_lms_token(
     return inspect_lms_token(user, verify_online=False, db=db)
 
 
+@router.get("/courses")
+def list_lms_courses(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Fetches all courses from SendPulse Edu LMS for autocomplete & Google Calendar course matching."""
+    school_id = get_effective_school_id(db, user)
+    if not user.lms_token:
+        return {"courses": [], "error": "Спочатку додайте токен SendPulse LMS у налаштуваннях"}
+    if not school_id:
+        return {"courses": [], "error": "Не вказано LMS School ID школи"}
+
+    client = SendPulseLmsClient(user.lms_token)
+    courses, err = client.list_courses(school_id)
+    if err and "401/403" in err:
+        user.lms_last_api_ok = False
+        user.lms_last_error = err
+        user.lms_last_checked_at = datetime.now(timezone.utc)
+        db.commit()
+    elif not err:
+        user.lms_last_api_ok = True
+        user.lms_last_error = ""
+        user.lms_last_checked_at = datetime.now(timezone.utc)
+        db.commit()
+
+    return {
+        "courses": courses,
+        "error": err,
+        "lms_health": inspect_lms_token(user, verify_online=False, db=db),
+    }
+
+
 def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> UploadRecord:
     if not rec.youtube_url:
         rec.lms_status = "skipped"

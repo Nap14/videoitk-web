@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.entities import ScheduleSlot, Thumbnail, User
+from app.models.entities import CourseAlias, ScheduleSlot, Thumbnail, User
 from app.services.schedule_matcher import (
     DAYS_ORDER,
     convert_weekly_slot_tz,
@@ -154,6 +154,19 @@ def list_schedule(
                 "lms_course_id": s.lms_course_id,
                 "thumbnail_id": s.thumbnail_id,
                 "color": s.color,
+            }
+    aliases = (
+        db.query(CourseAlias)
+        .filter(CourseAlias.user_id == user.id, CourseAlias.is_ignored.is_(False), CourseAlias.course_name != "")
+        .all()
+    )
+    for a in aliases:
+        if a.course_name not in seen_courses:
+            seen_courses[a.course_name] = {
+                "course_name": a.course_name,
+                "lms_course_id": a.lms_course_id,
+                "thumbnail_id": a.thumbnail_id,
+                "color": a.color,
             }
     return {
         "timezone": teacher_tz,

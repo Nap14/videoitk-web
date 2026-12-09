@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.api import auth, lms, schedule, thumbnails, uploads, youtube
+from app.api import auth, calendar, lms, schedule, thumbnails, uploads, youtube
 from app.core.config import settings
 from app.core.database import run_migrations
 
@@ -55,6 +55,7 @@ app.include_router(lms.router)
 app.include_router(thumbnails.router)
 app.include_router(schedule.router)
 app.include_router(youtube.router)
+app.include_router(calendar.router)
 app.include_router(uploads.router)
 
 
