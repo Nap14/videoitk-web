@@ -30,6 +30,7 @@ from app.services.calendar_parser import (
     normalize_alias_key,
     parse_calendar_event_heuristic,
 )
+from app.services.google_oauth import fetch_credentials
 from app.services.lms_service import SendPulseLmsClient, get_effective_school_id, get_school_settings
 from app.services.schedule_matcher import convert_weekly_slot_tz, hhmm_to_time, safe_zoneinfo, time_to_hhmm
 
@@ -142,8 +143,7 @@ def exchange_calendar_oauth_code(db: Session, user: User, code: str, redirect_ur
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
     flow = Flow.from_client_config(client_config, scopes=CALENDAR_SCOPES)
     flow.redirect_uri = redirect_uri
-    flow.fetch_token(code=code)
-    creds = flow.credentials
+    creds = fetch_credentials(flow, code, CALENDAR_SCOPES)
 
     save_user_calendar_token(user.id, json.loads(creds.to_json()))
 

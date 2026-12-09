@@ -21,6 +21,7 @@ from app.core.secret_store import (
     save_user_youtube_token,
 )
 from app.models.entities import Thumbnail, User
+from app.services.google_oauth import fetch_credentials
 from app.services.lms_service import get_school_settings
 from app.services.thumbnail_service import get_thumbnail_file_path
 
@@ -112,7 +113,6 @@ def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
     flow.redirect_uri = redirect_uri
     auth_url, _ = flow.authorization_url(
         access_type="offline",
-        include_granted_scopes="true",
         prompt="consent",
     )
     return auth_url
@@ -127,8 +127,7 @@ def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str) -
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
     flow = Flow.from_client_config(client_config, scopes=YOUTUBE_SCOPES)
     flow.redirect_uri = redirect_uri
-    flow.fetch_token(code=code)
-    creds = flow.credentials
+    creds = fetch_credentials(flow, code, YOUTUBE_SCOPES)
 
     channel_title = fetch_channel_title(creds) or "YouTube Канал"
     save_user_youtube_token(user.id, json.loads(creds.to_json()))

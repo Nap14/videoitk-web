@@ -25,6 +25,7 @@ from app.core.security import (
     require_admin,
 )
 from app.models.entities import User
+from app.services.google_oauth import MissingScopeError
 from app.services.lms_service import get_school_settings
 from app.services.youtube_service import (
     build_oauth_authorization_url,
@@ -172,6 +173,9 @@ def youtube_oauth_callback(
 
     try:
         exchange_oauth_code(db, user, code=code, redirect_uri=_redirect_uri(request))
+    except MissingScopeError:
+        logger.warning("YouTube OAuth: user %s did not grant the YouTube scope", user.id)
+        return RedirectResponse(url=f"{ret}{sep}youtube=scope")
     except Exception:
         logger.exception("Google OAuth code exchange failed")
         return RedirectResponse(url=f"{ret}{sep}youtube=error")

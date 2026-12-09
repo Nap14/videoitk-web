@@ -33,6 +33,7 @@ from app.services.google_calendar_service import (
     set_gemini_api_key,
     upsert_course_alias,
 )
+from app.services.google_oauth import MissingScopeError
 from app.services.lms_service import get_school_settings
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
@@ -220,6 +221,9 @@ def calendar_oauth_callback(
 
     try:
         exchange_calendar_oauth_code(db, user, code=code, redirect_uri=_redirect_uri(request))
+    except MissingScopeError:
+        logger.warning("Calendar OAuth: user %s did not grant the calendar scope", user.id)
+        return RedirectResponse(url=f"{ret}{sep}calendar=scope")
     except Exception:
         logger.exception("Google Calendar OAuth code exchange failed")
         return RedirectResponse(url=f"{ret}{sep}calendar=error")

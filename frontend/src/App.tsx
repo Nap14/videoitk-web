@@ -59,6 +59,19 @@ export const App: React.FC = () => {
     url.searchParams.delete('calendar');
     url.searchParams.delete('tab');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    if (yt === 'scope') {
+      window.setTimeout(
+        () => window.alert('Ви не надали доступ до YouTube. Підключіть ще раз і залиште галочку доступу до YouTube.'),
+        300
+      );
+    }
+    if (cal === 'scope') {
+      window.setTimeout(
+        () =>
+          window.alert('Ви не надали доступ до календаря. Підключіть ще раз і залиште галочку доступу до Google Calendar.'),
+        300
+      );
+    }
     if (yt === 'error') {
       window.setTimeout(() => window.alert('Не вдалося підключити YouTube. Спробуйте ще раз.'), 300);
     }
