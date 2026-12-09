@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional, Tuple
+import logging
+import time
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import requests
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -210,6 +213,47 @@ def proxy_chunk_to_youtube(
     raise RuntimeError(f"Помилка передачі чанку в YouTube ({res.status_code}): {res.text[:300]}")
 
 
+logger = logging.getLogger("videoitk.youtube")
+
+# YouTube sometimes answers a playlist insert with 409 "The operation was aborted" (reason
+# SERVICE_UNAVAILABLE), or a 5xx/429, and accepts the same call seconds later. These are retried;
+# anything else (no access, playlist not found, quota) fails at once.
+RETRY_DELAYS_SEC: Sequence[float] = (2, 5, 10)
+_TRANSIENT_REASONS = {"SERVICE_UNAVAILABLE", "backendError", "internalError", "rateLimitExceeded"}
+
+
+def is_transient_youtube_error(exc: Exception) -> bool:
+    if not isinstance(exc, HttpError):
+        return False
+    status = int(getattr(exc.resp, "status", 0) or 0)
+    if status >= 500 or status == 429:
+        return True
+    reasons = {str(d.get("reason", "")) for d in (exc.error_details or []) if isinstance(d, dict)}
+    if not reasons:  # older client versions: look at the raw body
+        body = exc.content.decode("utf-8", "ignore") if isinstance(exc.content, bytes) else str(exc.content)
+        reasons = {r for r in _TRANSIENT_REASONS if r in body}
+    if status == 409:  # 409 is usually a real conflict; only "aborted / service unavailable" is temporary
+        return bool(reasons & _TRANSIENT_REASONS)
+    return bool(reasons & {"backendError", "internalError"})
+
+
+def execute_with_retry(
+    request: Any,
+    delays: Sequence[float] = RETRY_DELAYS_SEC,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Any:
+    """request.execute(), repeated after each delay while YouTube reports a temporary failure."""
+    for attempt in range(len(delays) + 1):
+        try:
+            return request.execute()
+        except HttpError as exc:
+            if attempt >= len(delays) or not is_transient_youtube_error(exc):
+                raise
+            logger.info("YouTube temporary error (%s), retry %d in %ss", exc.resp.status, attempt + 1, delays[attempt])
+            sleep(delays[attempt])
+    raise AssertionError("unreachable")
+
+
 def apply_post_upload_actions(
     db: Session,
     user: User,
@@ -245,15 +289,17 @@ def apply_post_upload_actions(
     if course_name:
         try:
             pid = _find_playlist(yt, course_name) or _create_playlist(yt, course_name)
-            yt.playlistItems().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "playlistId": pid,
-                        "resourceId": {"kind": "youtube#video", "videoId": video_id},
-                    }
-                },
-            ).execute()
+            execute_with_retry(
+                yt.playlistItems().insert(
+                    part="snippet",
+                    body={
+                        "snippet": {
+                            "playlistId": pid,
+                            "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                        }
+                    },
+                )
+            )
             notes.append("додано в плейлист")
         except Exception as exc:
             notes.append(f"помилка плейлиста: {exc}")
