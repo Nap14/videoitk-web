@@ -112,7 +112,23 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
         sys.exit(f"Файл не знайдено: {src_path}")
     if settings.is_sqlite:
         sys.exit("Ціль — теж SQLite. Задайте DATABASE_URL (PostgreSQL) у .env і запустіть знову.")
-    source = create_engine(f"sqlite:///{src_path}")
+    # Work on a snapshot (the live file stays untouched as a fallback) and bring it to the same
+    # migration revision as the code, so a server DB that was never restarted on new code still copies.
+    import sqlite3
+    import tempfile
+
+    from alembic import command
+
+    from app.core.database import _alembic_config
+
+    snap = Path(tempfile.mkdtemp(prefix="videoitk-copy-")) / "snapshot.db"
+    with sqlite3.connect(src_path, timeout=30) as live, sqlite3.connect(snap) as dst_file:
+        live.backup(dst_file)
+    snap_url = f"sqlite:///{snap}"
+    cfg = _alembic_config()
+    cfg.set_main_option("sqlalchemy.url", snap_url.replace("%", "%%"))
+    command.upgrade(cfg, "head")
+    source = create_engine(snap_url)
 
     def revision(eng) -> str | None:  # type: ignore[no-untyped-def]
         if "alembic_version" not in inspect(eng).get_table_names():
@@ -133,9 +149,29 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
     if busy:
         sys.exit(f"Цільова база не порожня (таблиці: {', '.join(busy)}). Копіювати можна лише в порожню.")
 
+    from datetime import timezone as _tz
+
+    from sqlalchemy import DateTime, String
+
+    from app.models.entities import fit_to_column
+
+    def adapt(t, row: dict) -> dict:  # type: ignore[no-untyped-def]
+        out = {}
+        for k, v in row.items():
+            col = t.c[k]
+            if isinstance(col.type, String):
+                cut = fit_to_column(v, col)
+                if cut is not v:
+                    print(f"  ! {t.name}.{k} (id={row.get('id')}): обрізано {len(v)} → {col.type.length} символів")
+                v = cut
+            elif isinstance(col.type, DateTime) and col.type.timezone and v is not None and v.tzinfo is None:
+                v = v.replace(tzinfo=_tz.utc)  # SQLite keeps UTC without the offset
+            out[k] = v
+        return out
+
     with source.connect() as src, target.begin() as dst:
         for t in tables:
-            rows = [dict(r._mapping) for r in src.execute(select(t))]
+            rows = [adapt(t, dict(r._mapping)) for r in src.execute(select(t))]
             if rows:
                 dst.execute(t.insert(), rows)
             print(f"  {t.name:<18} {len(rows)}")

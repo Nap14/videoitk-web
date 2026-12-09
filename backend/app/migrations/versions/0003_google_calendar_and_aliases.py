@@ -45,7 +45,7 @@ def upgrade() -> None:
             sa.Column("alias_key", sa.String(255), nullable=False),
             sa.Column("raw_title", sa.String(255), nullable=False, server_default=""),
             sa.Column("external_series_id", sa.String(255), nullable=True),
-            sa.Column("is_ignored", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+            sa.Column("is_ignored", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("course_name", sa.String(255), nullable=False, server_default=""),
             sa.Column("lms_course_id", sa.String(64), nullable=False, server_default=""),
             sa.Column("thumbnail_id", sa.Integer(), sa.ForeignKey("thumbnails.id", ondelete="SET NULL"), nullable=True),

@@ -54,8 +54,14 @@ REMOTE
 [ -n "$REMOTE_ARCHIVE" ] || { echo "⚠️  Бекап не створено, деплой зупинено" >&2; exit 1; }
 rsync -a -e "ssh -o ControlPath=$CTL" "$SSH_HOST:$REMOTE_ARCHIVE" "$LOCAL_BACKUPS/"
 LOCAL_ARCHIVE="$LOCAL_BACKUPS/$(basename "$REMOTE_ARCHIVE")"
-tar -tzf "$LOCAL_ARCHIVE" | grep -q 'data/videoitk.db$' \
-  || { echo "⚠️  У бекапі немає videoitk.db, деплой зупинено" >&2; exit 1; }
+# The archive must hold the database: a PostgreSQL dump with the users table, or the SQLite file
+if tar -tzf "$LOCAL_ARCHIVE" | grep -q 'postgres.sql.gz$'; then
+  tar -xOzf "$LOCAL_ARCHIVE" ./postgres.sql.gz | gunzip | grep -q '^CREATE TABLE public.users ' \
+    || { echo "⚠️  Дамп PostgreSQL у бекапі неповний, деплой зупинено" >&2; exit 1; }
+else
+  tar -tzf "$LOCAL_ARCHIVE" | grep -q 'data/videoitk.db$' \
+    || { echo "⚠️  У бекапі немає бази (videoitk.db або дампа PostgreSQL), деплой зупинено" >&2; exit 1; }
+fi
 chmod 600 "$LOCAL_ARCHIVE"
 echo "    Збережено: $LOCAL_ARCHIVE"
 echo "    Відновити: scp його на сервер і bash ~/videoitk/app/deploy/alwaysdata/restore.sh <архів>"

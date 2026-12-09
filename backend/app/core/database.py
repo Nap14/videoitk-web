@@ -32,8 +32,11 @@ else:
         settings.DATABASE_URL,
         future=True,
         pool_pre_ping=True,  # survive DB restarts / idle connection drops on hosted Postgres
-        pool_size=10,
-        max_overflow=10,
+        # one uvicorn worker, ~10 teachers: a few connections are plenty and keep RAM low
+        # (alwaysdata allows 50 connections per DB user)
+        pool_size=3,
+        max_overflow=4,
+        pool_recycle=1800,
     )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
