@@ -170,12 +170,14 @@ export const App: React.FC = () => {
       />
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
-        {activeTab === 'upload' && (
+        {/* Always mounted, only hidden: leaving the tab must not stop a running upload */}
+        <div hidden={activeTab !== 'upload'}>
           <UploadPage
+            active={activeTab === 'upload'}
             activeTimezone={activeTimezone}
             onLmsHealthChange={(h) => handleUpdateLmsHealth(h)}
           />
-        )}
+        </div>
         {activeTab === 'schedule' && (
           <SchedulePage
             activeTimezone={activeTimezone}
