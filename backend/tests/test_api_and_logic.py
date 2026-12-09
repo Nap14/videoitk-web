@@ -30,15 +30,16 @@ def test_teacher_isolation_lms_indicators_thumbnails_and_schedule(client, make_u
     # Initially red because no LMS token
     assert client.get("/api/auth/me", headers=hdr_a).json()["user"]["lms_health"]["color"] == "red"
 
-    # Teacher B (role=teacher) CANNOT change global School ID or upload client_secret.json
+    # Teacher B (role=teacher) CANNOT change global School ID
     forbidden_sid = client.patch("/api/auth/profile", headers=hdr_b, json={"lms_school_id": "888"})
     assert forbidden_sid.status_code == 403
-    forbidden_secret = client.post(
+    # The Google OAuth client comes only from .env: there is no upload endpoint for anybody
+    no_secret_upload = client.post(
         "/api/youtube/client-secret",
-        headers=hdr_b,
+        headers=hdr_a,
         files={"file": ("client_secret.json", b'{"web":{"client_id":"x"}}', "application/json")},
     )
-    assert forbidden_secret.status_code == 403
+    assert no_secret_upload.status_code in (404, 405)
 
     # 2. Test LMS token status transitions: Red -> Yellow (<=2h) -> Green (>2h + school_id)
     expired_jwt = _make_fake_jwt(-300)

@@ -16,7 +16,7 @@ DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN%/}"
 
 echo
 echo "Google OAuth Client (тип «Web application»). Можна залишити порожнім і"
-echo "завантажити client_secret.json пізніше в Налаштуваннях суперадміна."
+echo "дописати GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET у .env пізніше (через сайт їх не задати)."
 read -r -p "GOOGLE_CLIENT_ID: " GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET=""
 if [ -n "$GOOGLE_CLIENT_ID" ]; then

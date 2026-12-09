@@ -86,7 +86,7 @@ def require_superadmin(user: User = Depends(get_current_user)) -> User:
     if not is_superadmin(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Змінювати client_secret.json може лише суперадмін",
+            detail="Потрібні права суперадміна",
         )
     return user
 

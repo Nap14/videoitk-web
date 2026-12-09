@@ -43,7 +43,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
-  const secretRef = useRef<HTMLInputElement | null>(null);
   const tokenRef = useRef<HTMLInputElement | null>(null);
 
   const clearAlerts = () => {
@@ -440,48 +439,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </form>
 
-              {/* Separated client_secret.json block (Superadmin ONLY) */}
+              {/* Google OAuth client status (read-only: configured ONLY via .env on the server) */}
               {user.is_superadmin && (
                 <div className="border-t border-slate-800 pt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-semibold text-slate-200">
-                        Google Cloud OAuth (<code>client_secret.json</code>)
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
-                        {user.youtube.has_client_secret
-                          ? 'Файл встановлено на сервері. Замінювати може лише суперадмін.'
-                          : 'Файл ще не завантажено на сервер.'}
-                      </div>
-                    </div>
-
-                    <input
-                      ref={secretRef}
-                      type="file"
-                      accept=".json"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          void uploadJsonToEndpoint(
-                            f,
-                            '/api/youtube/client-secret?shared=true',
-                            'client_secret.json'
-                          );
-                        }
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => secretRef.current?.click()}
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      <Upload className="h-4 w-4 text-indigo-400" />
-                      {user.youtube.has_client_secret
-                        ? 'Замінити client_secret.json ✓'
-                        : 'Завантажити client_secret.json'}
-                    </button>
+                  <div className="text-xs font-semibold text-slate-200">Google Cloud OAuth client</div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {user.youtube.has_client_secret ? (
+                      <>Задано на сервері ✓ (<code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> у .env)</>
+                    ) : (
+                      <>
+                        Не задано. Впишіть <code>GOOGLE_CLIENT_ID</code> і <code>GOOGLE_CLIENT_SECRET</code> у файл
+                        .env на сервері та перезапустіть застосунок.
+                      </>
+                    )}
                   </div>
                 </div>
               )}

@@ -116,21 +116,19 @@ def _legacy_fk_off_conn() -> Iterator[Connection]:
 def run_legacy_pre_alembic_migrations() -> None:
     """
     (Pre-Alembic) Seamlessly upgrades old local SQLite schemas to the baseline revision:
-    - Moves any legacy YouTube OAuth JSON blobs out of `users` into encrypted `secret_store`
+    - Moves legacy YouTube OAuth tokens out of `users` into encrypted `secret_store`
+      (the legacy client secret column is dropped: the OAuth client now comes only from .env)
     - Drops legacy `lms_school_id`, `youtube_client_secret_json`, `youtube_token_json` from `users`
     - Encrypts `lms_token` into `lms_token_encrypted`
     - Rebuilds `schedule_slots` with proper SQL `TIME` column `start_time_utc` and pure FK `thumbnail_id`
     """
     from app.core.secret_store import (
         encrypt_str,
-        get_google_client_secret,
         get_shared_youtube_token,
-        save_google_client_secret,
         save_user_youtube_token,
     )
 
     # Trigger automatic migration of any legacy plaintext files in data/shared/
-    get_google_client_secret()
     get_shared_youtube_token()
 
     insp = inspect(engine)
@@ -168,11 +166,6 @@ def run_legacy_pre_alembic_migrations() -> None:
 
                 for r in rows:
                     uid = r["id"]
-                    if r.get("youtube_client_secret_json") and get_google_client_secret() is None:
-                        try:
-                            save_google_client_secret(json.loads(r["youtube_client_secret_json"]))
-                        except Exception:
-                            pass
                     if r.get("youtube_token_json"):
                         try:
                             save_user_youtube_token(uid, json.loads(r["youtube_token_json"]))

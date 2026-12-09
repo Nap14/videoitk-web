@@ -13,7 +13,6 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.secret_store import (
     get_user_youtube_token,
-    save_google_client_secret,
     save_shared_youtube_token,
     save_user_youtube_token,
 )
@@ -24,7 +23,6 @@ from app.core.security import (
     get_current_user,
     is_admin,
     require_admin,
-    require_superadmin,
 )
 from app.models.entities import User
 from app.services.lms_service import get_school_settings
@@ -88,24 +86,6 @@ def youtube_status(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    return inspect_youtube_status(db, user)
-
-
-@router.post("/client-secret")
-def upload_client_secret(
-    file: UploadFile = File(...),
-    user: User = Depends(require_superadmin),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    parsed = _read_json_upload(file, "client_secret.json")
-
-    if "web" not in parsed and "installed" not in parsed:
-        raise HTTPException(
-            status_code=400,
-            detail="Невірний формат client_secret.json (відсутній об'єкт 'web' або 'installed')",
-        )
-
-    save_google_client_secret(parsed)
     return inspect_youtube_status(db, user)
 
 

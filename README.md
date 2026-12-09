@@ -53,5 +53,5 @@ npm run dev
 ## 🔑 Підключення YouTube API
 
 У вкладці **«Налаштування»**:
-1. Завантажте `client_secret.json` з [Google Cloud Console](https://console.cloud.google.com/).
+1. Впишіть `GOOGLE_CLIENT_ID` і `GOOGLE_CLIENT_SECRET` (OAuth-клієнт типу «Web application» з [Google Cloud Console](https://console.cloud.google.com/)) у `.env` на сервері й перезапустіть застосунок. Через сайт ці ключі не змінюються.
 2. Натисніть **«Авторизувати YouTube у браузері»** *(для Web OAuth додайте у Google Cloud Console Redirect URI: `https://ваш-домен/api/youtube/oauth/callback` та ваш домен у **Authorized JavaScript origins** для прямого браузерного аплоаду)* — **або** просто натисніть **«Імпортувати готовий `token.json`»** зі старої десктопної програми!

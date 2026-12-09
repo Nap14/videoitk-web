@@ -131,48 +131,22 @@ def reencrypt_secret_files() -> int:
     return count
 
 
-# --- Google OAuth Client Secret (Env vars primary, encrypted file secondary, never in DB) ---
-
-def _client_secret_enc_path() -> Path:
-    return _secrets_dir() / "google_client_secret.enc"
-
+# --- Google OAuth Client (ONLY from environment variables; never stored in DB or on disk) ---
 
 def get_google_client_secret() -> Optional[Dict[str, Any]]:
-    # 1. Check standard environment variables first (12-factor best practice)
-    env_client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-    env_client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-    if env_client_id and env_client_secret:
-        return {
-            "web": {
-                "client_id": env_client_id,
-                "client_secret": env_client_secret,
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-            }
+    """Builds the OAuth client config from GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (.env)."""
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    if not (client_id and client_secret):
+        return None
+    return {
+        "web": {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
         }
-
-    # 2. Check encrypted secret file on disk
-    enc_data = _read_encrypted_json(_client_secret_enc_path())
-    if enc_data:
-        return enc_data
-
-    # 3. Migrate legacy plaintext file in data/shared/client_secret.json if present
-    legacy_path = settings.SHARED_DIR / "client_secret.json"
-    if legacy_path.exists():
-        try:
-            parsed = json.loads(legacy_path.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                save_google_client_secret(parsed)
-                legacy_path.unlink(missing_ok=True)
-                return parsed
-        except Exception:
-            pass
-
-    return None
-
-
-def save_google_client_secret(data: Dict[str, Any]) -> None:
-    _write_encrypted_json(_client_secret_enc_path(), data)
+    }
 
 
 # --- YouTube OAuth Token Vault (Shared School Channel & Optional Per-User Channel) ---

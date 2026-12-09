@@ -101,7 +101,7 @@ def inspect_youtube_status(db: Session, user: User) -> Dict[str, Any]:
 def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
     cs = get_effective_client_secret_dict()
     if not cs:
-        raise ValueError("Суперадмін ще не налаштував client_secret для Google OAuth")
+        raise ValueError("На сервері не задано GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET у файлі .env")
 
     inner = cs.get("web") or cs.get("installed")
     if not inner:
@@ -121,7 +121,7 @@ def build_oauth_authorization_url(redirect_uri: str, state: str) -> str:
 def exchange_oauth_code(db: Session, user: User, code: str, redirect_uri: str) -> str:
     cs = get_effective_client_secret_dict()
     if not cs:
-        raise ValueError("Відсутній client_secret")
+        raise ValueError("На сервері не задано GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET у файлі .env")
 
     inner = cs.get("web") or cs.get("installed")
     client_config = {"web": {**inner, "redirect_uris": [redirect_uri]}}
