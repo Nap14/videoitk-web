@@ -69,6 +69,8 @@ export interface CalendarSyncPreviewItem {
   action: 'create' | 'update' | 'replace' | 'skip';
   existing_slot_id: number | null;
   conflict_course_name: string | null;
+  /** Applying would change nothing (identical slot already exists / saved as ignored). Hidden by default. */
+  unchanged: boolean;
 }
 
 export interface CalendarSyncPreviewResponse {

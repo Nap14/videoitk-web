@@ -250,6 +250,7 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
     assert lesson_item["course_name"] == "Коваленко/GameSpace/Шевченко"
     assert lesson_item["is_ignored"] is False
     assert personal_item["is_ignored"] is True
+    assert lesson_item["unchanged"] is False and personal_item["unchanged"] is False
 
     # Teacher sets LMS ID 10101 and applies sync -> saves both ScheduleSlot and CourseAliases
     lesson_item["lms_course_id"] = "10101"
@@ -272,6 +273,13 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
     r_aliases = client.get("/api/calendar/aliases", headers=hdr)
     assert r_aliases.status_code == 200
     assert len(r_aliases.json()["aliases"]) == 2
+
+    # Same week again: both events would change nothing now, so the popup hides them by default
+    again = client.post("/api/calendar/sync-preview", headers=hdr, json={"week_offset": 0, "use_ai": False}).json()
+    assert {i["raw_title"]: i["unchanged"] for i in again["items"]} == {
+        lesson_item["raw_title"]: True,
+        personal_item["raw_title"]: True,
+    }
 
     # Now simulate a ONE-OFF RESCHEDULED lesson on Friday 16:00 (not in weekly schedule_slots!)
     fri_date = monday + timedelta(days=4)

@@ -633,6 +633,19 @@ def build_weekly_sync_preview(
                 action = "replace"
                 conflict_course = existing_at_time.course_name
 
+        # Nothing would change on apply: same course already sits at this time with identical settings,
+        # or the event was saved as "ignore" earlier. The popup hides such rows by default.
+        if res_info["is_ignored"]:
+            unchanged = res_info["match_method"] == "alias"
+        else:
+            unchanged = existing_at_time is not None and (
+                existing_at_time.course_name == res_info["course_name"]
+                and (existing_at_time.lms_course_id or "") == (res_info["lms_course_id"] or "")
+                and existing_at_time.thumbnail_id == res_info["thumbnail_id"]
+                and (existing_at_time.color or "") == (res_info["color"] or "")
+                and existing_at_time.duration_minutes == occ["duration_minutes"]
+            )
+
         preview_items.append(
             {
                 "event_id": occ["event_id"],
@@ -657,6 +670,7 @@ def build_weekly_sync_preview(
                 "action": action,
                 "existing_slot_id": existing_at_time.id if existing_at_time else None,
                 "conflict_course_name": conflict_course,
+                "unchanged": unchanged,
             }
         )
 

@@ -53,6 +53,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   const [rows, setRows] = useState<EditableSyncRow[]>([]);
   const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
   const [replaceEntireSchedule, setReplaceEntireSchedule] = useState(false);
+  const [showUnchanged, setShowUnchanged] = useState(false);
 
   const fetchPreview = async (offset: number, useAi = true) => {
     setLoading(true);
@@ -97,7 +98,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
     setRows((prev) =>
       prev.map((r) => {
         if (r.alias_key !== aliasKey) return r;
-        const next: EditableSyncRow = { ...r, [field]: value };
+        const next: EditableSyncRow = { ...r, [field]: value, unchanged: false };
         if (field === 'is_ignored') {
           next.include_in_schedule = !value;
         }
@@ -184,8 +185,11 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
     }
   };
 
-  const activeLessonCount = rows.filter((r) => !r.is_ignored && r.include_in_schedule).length;
-  const ignoredCount = rows.filter((r) => r.is_ignored).length;
+  // Unchanged rows stay in `rows` and are still sent on apply (a no-op for them), so hiding them can never
+  // drop a slot, even with "replace entire schedule". They are only hidden from the table.
+  const unchangedCount = rows.filter((r) => r.unchanged).length;
+  const activeLessonCount = rows.filter((r) => !r.is_ignored && r.include_in_schedule && !r.unchanged).length;
+  const ignoredCount = rows.filter((r) => r.is_ignored && !r.unchanged).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-sm">
@@ -273,6 +277,21 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                 <span>
                   Ігнорується: <strong className="text-slate-200">{ignoredCount}</strong>
                 </span>
+                {unchangedCount > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      Без змін: <strong className="text-slate-200">{unchangedCount}</strong>{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowUnchanged((v) => !v)}
+                        className="text-indigo-300 underline hover:text-indigo-200"
+                      >
+                        {showUnchanged ? 'сховати' : 'показати'}
+                      </button>
+                    </span>
+                  </>
+                )}
                 <span>·</span>
                 <span>
                   Курсів знайдено в LMS:{' '}
@@ -320,6 +339,19 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
             <div className="rounded-xl border border-dashed border-slate-800 py-14 text-center text-sm text-slate-400">
               На обраному тижні в цьому календарі не знайдено жодної події з часом початку.
             </div>
+          ) : unchangedCount === rows.length && !showUnchanged ? (
+            <div className="rounded-xl border border-dashed border-slate-800 py-14 text-center text-sm text-slate-400">
+              Усі події цього тижня вже є у вашому розкладі без змін.
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowUnchanged(true)}
+                  className="text-xs text-indigo-300 underline hover:text-indigo-200"
+                >
+                  Показати їх ({unchangedCount})
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-left text-xs">
@@ -334,7 +366,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {rows.map((row, idx) => (
+                  {rows.map((row, idx) => (showUnchanged || !row.unchanged) && (
                     <tr
                       key={`${row.event_id}-${row.school_day_of_week}-${row.school_start_time}`}
                       className={`transition ${
