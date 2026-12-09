@@ -304,9 +304,9 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         ...item,
         // A course found only by name on a day without that lesson (a move?) is offered, not pre-selected
         selected: item.status === 'ready' && item.match_source !== 'filename',
-        manualCourseMode:
-          Boolean(item.course_name) &&
-          !courses.some((c) => c.course_name === item.course_name),
+        // Always the dropdown first: a course that is not in the schedule is shown as an extra option.
+        // (Deciding here from `courses` broke on page load: the list was not loaded into this closure yet.)
+        manualCourseMode: false,
         progress: item.status === 'already_uploaded' ? 100 : 0,
         liveStatus: '',
       }));
@@ -424,7 +424,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           lms_course_id: known?.lms_course_id || sug.lms_course_id || r.lms_course_id,
           thumbnail_id: known?.thumbnail_id ?? sug.thumbnail_id ?? r.thumbnail_id,
           youtube_title: hasLessonDate(r) ? `${sug.course_name}/${datePart}${r.part_suffix}` : '',
-          manualCourseMode: !known,
+          manualCourseMode: false,
           status: r.mp4_filename && hasLessonDate(r) ? 'ready' : r.status,
           selected: Boolean(r.mp4_filename && hasLessonDate(r) && !r.already_youtube_url),
         };
@@ -1182,11 +1182,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                           <div className="flex items-center gap-1.5">
                             <select
                               disabled={running}
-                              value={
-                                courses.some((c) => c.course_name === row.course_name)
-                                  ? row.course_name
-                                  : ''
-                              }
+                              value={row.course_name}
                               onChange={(e) => {
                                 if (e.target.value === '__MANUAL__') {
                                   updateRowField(idx, 'manualCourseMode', true);
@@ -1197,6 +1193,9 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
                             >
                               <option value="">— Оберіть курс —</option>
+                              {row.course_name && !courses.some((c) => c.course_name === row.course_name) && (
+                                <option value={row.course_name}>{row.course_name} (не з розкладу)</option>
+                              )}
                               {courses.map((c) => (
                                 <option key={c.course_name} value={c.course_name}>
                                   {c.course_name}
