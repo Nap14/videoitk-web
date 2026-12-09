@@ -123,18 +123,20 @@ def init_upload_endpoint(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    try:
+        dt = datetime.strptime(req.lesson_date_str, "%d.%m.%Y %H:%M")
+        date_for_title = dt.strftime("%d.%m.%Y")
+    except ValueError:
+        date_for_title = req.lesson_date_str.split()[0] if req.lesson_date_str else ""
+    if not re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", date_for_title):
+        raise HTTPException(status_code=400, detail="Не вказано дату уроку — без неї не можна назвати відео на YouTube")
+
     creds, _ = get_valid_youtube_credentials(db, user)
     if not creds:
         raise HTTPException(
             status_code=400,
             detail="YouTube не підключено. Перейдіть у «Налаштування» та підключіть YouTube-акаунт.",
         )
-
-    try:
-        dt = datetime.strptime(req.lesson_date_str, "%d.%m.%Y %H:%M")
-        date_for_title = dt.strftime("%d.%m.%Y")
-    except ValueError:
-        date_for_title = req.lesson_date_str.split()[0] if req.lesson_date_str else ""
 
     youtube_title = f"{req.course_name}/{date_for_title}{req.part_suffix}"
     origin = request.headers.get("origin")

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -79,6 +79,179 @@ def parse_zoom_folder_datetime(folder_name: str, tz_name: str) -> Optional[datet
         return naive.replace(tzinfo=safe_zoneinfo(tz_name))
     except ValueError:
         return None
+
+
+# Teacher-named files: "07.12.26 Blender Pro3.mp4", "08.12.26Blender Pro2.mp4", "07.12.2026 18.00 Unity.mp4"
+_DMY_RE = re.compile(
+    r"^(\d{1,2})[.\-_/](\d{1,2})[.\-_/](\d{4}|\d{2})(?!\d)"
+    r"(?:[\s_]*(\d{1,2})[.:\-](\d{2})(?:[.:\-](\d{2}))?(?=[\s_]|$))?"
+)
+# "2026-12-07 Blender.mp4" / "2026-12-07 18.00 Blender.mp4" (Zoom's own "... 18.00.00 ..." handled above)
+_YMD_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})(?!\d)"
+    r"(?:[\s_]*(\d{1,2})[.:\-](\d{2})(?:[.:\-](\d{2}))?(?=[\s_]|$))?"
+)
+_VIDEO_EXT_RE = re.compile(r"\.(mp4|m4v|mov|mkv|webm)$", re.IGNORECASE)
+
+
+class RecordingName:
+    """What a Zoom folder / video file name tells about the lesson."""
+
+    def __init__(self, rec_dt: Optional[datetime], rec_date: Optional[date], hint: str) -> None:
+        self.rec_dt = rec_dt  # exact start (timezone-aware) when the name has a time
+        self.rec_date = rec_date  # calendar date when the name has only a date
+        self.hint = hint  # course / group words left after the date, e.g. "Blender Pro3"
+
+
+def _clean_hint(rest: str) -> str:
+    hint = re.sub(r"[\s_]+", " ", rest).strip(" -_.,")
+    # part markers of one lesson ("Roblox Ч2", "Roblox (2)", "Roblox part 2") are not part of the course
+    hint = re.sub(r"[\s\-_]*(\(\d{1,2}\)|(ч|част(ина)?|part|pt)\.?\s*\d{1,2})$", "", hint, flags=re.IGNORECASE)
+    hint = hint.strip(" -_.,()[]")
+    low = hint.lower()
+    # Zoom's default topics ("Teacher's Zoom Meeting", "Teacher's Personal Meeting Room",
+    # "Персональна конференція ...") and raw file names ("video1360282743") say nothing about the course
+    if (
+        not hint
+        or re.search(r"zoom|meeting|конференц|зустріч|personal room", low)
+        or re.fullmatch(r"(video|audio|gmt)?[\d_ ]*", low)
+    ):
+        return ""
+    return hint[:120]
+
+
+def parse_recording_name(name: str, tz_name: str) -> RecordingName:
+    base = _VIDEO_EXT_RE.sub("", os.path.basename(name.strip().rstrip("/\\")))
+    zoom = re.match(r"^(\d{4}-\d{2}-\d{2})\s+(\d{2})[.:-](\d{2})[.:-](\d{2})", base)
+    if zoom:
+        return RecordingName(parse_zoom_folder_datetime(base, tz_name), None, _clean_hint(base[zoom.end():]))
+
+    m = _DMY_RE.match(base)
+    if m:
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if year < 100:
+            year += 2000
+    else:
+        m = _YMD_RE.match(base)
+        if not m:
+            return RecordingName(None, None, "")
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        d = date(year, month, day)
+    except ValueError:
+        return RecordingName(None, None, "")
+
+    hint = _clean_hint(base[m.end():])
+    if m.group(4) is not None:
+        hh, mm = int(m.group(4)), int(m.group(5))
+        if hh <= 23 and mm <= 59:
+            rec_dt = datetime(d.year, d.month, d.day, hh, mm, tzinfo=safe_zoneinfo(tz_name))
+            return RecordingName(rec_dt, None, hint)
+        # "07.12.26 1.05 ..." was not a time after all
+        hint = _clean_hint(base[m.start(4) :])
+    return RecordingName(None, d, hint)
+
+
+def _name_tokens(text: str) -> List[str]:
+    low = (text or "").lower().replace("’", "'")
+    return re.findall(r"[a-zа-яіїєґ']+|\d+(?:\.\d+)?", low)
+
+
+def hint_match_score(hint: str, candidate: str) -> float:
+    """
+    Share of the file-name words found in a course name / calendar title, e.g.
+    'Blender Pro3' vs 'Blender Pro/Ващишин' -> 2/3, vs 'Blender Pro 3' -> 1.0. Words may be glued
+    in the course name ('Unity Pro' is fully found in 'UnityPro/пн-ср/Ващишин').
+    """
+    tokens = _name_tokens(hint)
+    if not tokens:
+        return 0.0
+    cand_tokens = set(_name_tokens(candidate))
+    glued = "".join(re.findall(r"[a-zа-яіїєґ0-9]+", (candidate or "").lower()))
+    found = 0
+    for t in tokens:
+        is_number = t[0].isdigit()
+        # numbers ("3", "1.0") must be a separate word, otherwise "3" would be found in any "...3..."
+        if t in cand_tokens or (not is_number and len(t) >= 2 and t in glued):
+            found += 1
+    return found / len(tokens)
+
+
+def _best_by_hint(hint: str, candidates: List[Tuple[str, Any]], min_score: float = 0.999) -> Optional[Any]:
+    """
+    The candidate whose name best matches the hint (at least `min_score`); None when nothing matches
+    or two different candidates match equally well. One object may appear under several names.
+    """
+    if not hint:
+        return None
+    best_score = 0.0
+    best: List[Any] = []
+    for name, obj in candidates:
+        score = hint_match_score(hint, name)
+        if score < min_score - 1e-9 or score < best_score - 1e-9:
+            continue
+        if score > best_score + 1e-9:
+            best_score, best = score, [obj]
+        elif all(obj is not b for b in best):
+            best.append(obj)
+    return best[0] if len(best) == 1 else None
+
+
+def _parse_item_name(item: Dict[str, Any], tz_name: str) -> RecordingName:
+    """Folder name first (Zoom layout); a loose / renamed video file carries the info in its own name."""
+    by_folder = parse_recording_name(str(item.get("folder_name", "")), tz_name)
+    by_file = parse_recording_name(str(item.get("mp4_filename", "")), tz_name)
+    if by_folder.rec_dt or by_folder.rec_date:
+        return RecordingName(by_folder.rec_dt, by_folder.rec_date, by_folder.hint or by_file.hint)
+    if by_file.rec_dt or by_file.rec_date:
+        return by_file
+    return RecordingName(None, None, by_folder.hint or by_file.hint)
+
+
+def _occurrences_on_date(slot: ScheduleSlot, d: date, tz_name: str) -> List[datetime]:
+    tz = safe_zoneinfo(tz_name)
+    noon = datetime(d.year, d.month, d.day, 12, 0, tzinfo=tz)
+    return [occ for occ in _slot_occurrences_around(slot, noon, days=1) if occ.astimezone(tz).date() == d]
+
+
+def _slot_names(slot: ScheduleSlot, aliases: List[CourseAlias]) -> List[str]:
+    names = [slot.course_name]
+    names += [a.raw_title for a in aliases if a.course_name == slot.course_name and a.raw_title and not a.is_ignored]
+    return names
+
+
+def _slot_time_by_hint(
+    d: date, hint: str, slots: List[ScheduleSlot], aliases: List[CourseAlias], tz_name: str
+) -> Optional[datetime]:
+    """A file dated without a time: the lesson that day whose course name matches the file name."""
+    candidates: List[Tuple[str, Any]] = []
+    for s in slots:
+        for occ in _occurrences_on_date(s, d, tz_name):
+            for name in _slot_names(s, aliases):
+                candidates.append((name, occ))
+    return _best_by_hint(hint, candidates, min_score=0.6)
+
+
+def _event_time_by_hint(
+    d: date,
+    hint: str,
+    calendar_events: List[Dict[str, Any]],
+    alias_by_key: Dict[str, CourseAlias],
+    alias_by_series: Dict[str, CourseAlias],
+    tz_name: str,
+) -> Optional[datetime]:
+    tz = safe_zoneinfo(tz_name)
+    candidates: List[Tuple[str, Any]] = []
+    for ev in calendar_events:
+        if ev["start_dt"].astimezone(tz).date() != d:
+            continue
+        alias = alias_by_series.get(ev["series_id"]) or alias_by_key.get(ev["alias_key"])
+        if alias and alias.is_ignored:
+            continue
+        candidates.append((ev["summary"], ev["start_dt"]))
+        if alias and alias.course_name:
+            candidates.append((alias.course_name, ev["start_dt"]))
+    return _best_by_hint(hint, candidates, min_score=0.6)
 
 
 def _slot_occurrences_around(slot: ScheduleSlot, around: datetime, days: int = 2) -> List[datetime]:
@@ -162,25 +335,41 @@ def preview_scanned_folders(
     schedule_tz = user.timezone or "Europe/Kyiv"
     sorted_items = sorted(items, key=lambda x: x.get("folder_name", ""))
 
-    # Pre-parse all recording timestamps so we can batch-fetch live Google Calendar events once
-    rec_dts_by_idx: List[Optional[datetime]] = [
-        parse_zoom_folder_datetime(it.get("folder_name", "").strip(), recording_timezone)
-        for it in sorted_items
-    ]
+    from app.services.calendar_parser import extract_teacher_surname
+
+    aliases = db.query(CourseAlias).filter(CourseAlias.user_id == user.id).all()
+    alias_by_key: Dict[str, CourseAlias] = {a.alias_key: a for a in aliases}
+    alias_by_series: Dict[str, CourseAlias] = {a.external_series_id: a for a in aliases if a.external_series_id}
+    thumbs = db.query(Thumbnail).filter(or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True))).all()
+    thumbs_dicts: List[Dict[str, Any]] = [{"id": t.id, "name": t.name} for t in thumbs]
+    teacher_surname = extract_teacher_surname(user.name, [s.course_name for s in slots])
+    school_admin_email = ""
+
+    # Pre-parse all recording timestamps so we can batch-fetch live Google Calendar events once.
+    # Files named only with a date ("07.12.26 Blender Pro3.mp4") get the time of the lesson that day
+    # whose course name matches the rest of the file name.
+    names: List[RecordingName] = [_parse_item_name(it, recording_timezone) for it in sorted_items]
+    rec_dts_by_idx: List[Optional[datetime]] = []
+    for n in names:
+        rec_dt = n.rec_dt
+        if rec_dt is None and n.rec_date and n.hint:
+            rec_dt = _slot_time_by_hint(n.rec_date, n.hint, slots, aliases, recording_timezone)
+        rec_dts_by_idx.append(rec_dt)
     valid_dts = [d for d in rec_dts_by_idx if d is not None]
+    rec_tz = safe_zoneinfo(recording_timezone)
+    valid_dts += [
+        datetime(n.rec_date.year, n.rec_date.month, n.rec_date.day, tzinfo=rec_tz) + offset
+        for n, d in zip(names, rec_dts_by_idx)
+        if d is None and n.rec_date and n.hint
+        for offset in (timedelta(hours=0), timedelta(hours=24))
+    ]
 
     calendar_events: List[Dict[str, Any]] = []
-    alias_by_key: Dict[str, CourseAlias] = {}
-    alias_by_series: Dict[str, CourseAlias] = {}
-    thumbs_dicts: List[Dict[str, Any]] = []
-    teacher_surname = ""
-    school_admin_email = ""
 
     from app.services.google_calendar_service import calendar_feature_enabled
 
     if user.google_calendar_sync_enabled and valid_dts and calendar_feature_enabled(user):
         try:
-            from app.services.calendar_parser import extract_teacher_surname
             from app.services.google_calendar_service import (
                 fetch_calendar_events,
                 get_effective_calendar_admin_email,
@@ -198,20 +387,32 @@ def preview_scanned_folders(
                     time_min=min_dt,
                     time_max=max_dt,
                 )
-                if calendar_events:
-                    aliases = db.query(CourseAlias).filter(CourseAlias.user_id == user.id).all()
-                    alias_by_key = {a.alias_key: a for a in aliases}
-                    alias_by_series = {a.external_series_id: a for a in aliases if a.external_series_id}
-                    thumbs = (
-                        db.query(Thumbnail)
-                        .filter(or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)))
-                        .all()
-                    )
-                    thumbs_dicts = [{"id": t.id, "name": t.name} for t in thumbs]
-                    teacher_surname = extract_teacher_surname(user.name, [s.course_name for s in slots])
         except Exception:
             logger.exception("Live Google Calendar lookup failed during preview; falling back to weekly slots")
             calendar_events = []
+
+    if calendar_events:
+        for idx, n in enumerate(names):
+            if rec_dts_by_idx[idx] is None and n.rec_date and n.hint:
+                rec_dts_by_idx[idx] = _event_time_by_hint(
+                    n.rec_date, n.hint, calendar_events, alias_by_key, alias_by_series, recording_timezone
+                )
+
+    # Known courses (schedule + saved calendar aliases) for "the file name says which course it is"
+    known_courses: List[Tuple[str, Dict[str, Any]]] = []
+    for s in slots:
+        info = {"course_name": s.course_name, "lms_course_id": s.lms_course_id, "thumbnail_id": s.thumbnail_id}
+        known_courses += [(name, info) for name in _slot_names(s, aliases)]
+    for a in aliases:
+        if a.is_ignored or not a.course_name:
+            continue
+        info = {"course_name": a.course_name, "lms_course_id": a.lms_course_id, "thumbnail_id": a.thumbnail_id}
+        known_courses += [(a.course_name, info), (a.raw_title, info)]
+    # the same course listed by several slots / aliases is one candidate, not an ambiguity
+    by_course: Dict[str, Dict[str, Any]] = {}
+    for _, info in known_courses:
+        by_course.setdefault(info["course_name"], info)
+    known_courses = [(name, by_course[info["course_name"]]) for name, info in known_courses]
 
     parsed_entries: List[Dict[str, Any]] = []
     slot_groups: Dict[Tuple[str, str], List[int]] = {}
@@ -277,8 +478,22 @@ def preview_scanned_folders(
         else:
             sched_dt = rec_dt.astimezone(safe_zoneinfo(schedule_tz)) if rec_dt else None
 
-        if resolved_course_name and sched_dt:
-            key = (sched_dt.strftime("%Y-%m-%d %H:%M"), resolved_course_name)
+        rec_name = names[idx]
+        rec_date_only: Optional[date] = rec_name.rec_date if rec_dt is None else None
+        suggested: Optional[Dict[str, Any]] = None
+        if not resolved_course_name and rec_name.hint and (rec_dt or rec_date_only):
+            known = _best_by_hint(rec_name.hint, known_courses)
+            if known:
+                resolved_course_name = known["course_name"]
+                resolved_lms_id = known["lms_course_id"]
+                resolved_thumb_id = known["thumbnail_id"]
+                match_source = "filename"
+            else:
+                suggested = _suggest_course(rec_name, sched_dt, teacher_surname, thumbs_dicts)
+
+        if resolved_course_name and (sched_dt or rec_date_only):
+            group_time = sched_dt.strftime("%Y-%m-%d %H:%M") if sched_dt else rec_date_only.isoformat()
+            key = (group_time, resolved_course_name)
             slot_groups.setdefault(key, []).append(idx)
 
         parsed_entries.append(
@@ -297,6 +512,9 @@ def preview_scanned_folders(
                 "timezone_used": resolved_tz,
                 "match_source": match_source,
                 "calendar_event_title": calendar_event_title,
+                "rec_date_only": rec_date_only,
+                "course_hint": rec_name.hint,
+                "suggested": suggested,
             }
         )
 
@@ -325,8 +543,19 @@ def preview_scanned_folders(
             already_yt_url = prev.youtube_url
 
         display_dt = sched_dt or rec_dt
-        date_display = display_dt.strftime("%d.%m.%Y %H:%M") if display_dt else "Невідома дата"
-        youtube_date_part = display_dt.strftime("%d.%m.%Y") if display_dt else ""
+        date_only: Optional[date] = entry["rec_date_only"]
+        if display_dt:
+            date_display = display_dt.strftime("%d.%m.%Y %H:%M")
+            youtube_date_part = display_dt.strftime("%d.%m.%Y")
+            lesson_day: Optional[date] = display_dt.date()
+        elif date_only:
+            date_display = date_only.strftime("%d.%m.%Y")  # the file name has no time
+            youtube_date_part = date_display
+            lesson_day = date_only
+        else:
+            date_display = "Невідома дата"
+            youtube_date_part = ""
+            lesson_day = None
 
         course_name = entry["course_name"] or (prev.course_name if prev else "")
         lms_course_id = entry["lms_course_id"] or (prev.lms_course_id if prev and not entry["matched"] else "")
@@ -365,10 +594,45 @@ def preview_scanned_folders(
                 "record_id": prev.id if prev else None,
                 "match_source": entry["match_source"],
                 "calendar_event_title": entry["calendar_event_title"],
+                "lesson_date_iso": lesson_day.isoformat() if lesson_day else "",
+                "lesson_day_of_week": lesson_day.strftime("%A") if lesson_day else "",
+                "has_time": bool(display_dt),
+                "course_hint": entry["course_hint"],
+                "suggested_course": entry["suggested"] if status == "unmatched" else None,
             }
         )
 
     return results
+
+
+def _suggest_course(
+    rec_name: RecordingName,
+    sched_dt: Optional[datetime],
+    teacher_surname: str,
+    thumbnails: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Course name the teacher can apply with one click, built from the file name like a calendar title."""
+    from app.services.calendar_parser import parse_calendar_event_heuristic
+
+    day = sched_dt.date() if sched_dt else rec_name.rec_date
+    try:
+        parsed = parse_calendar_event_heuristic(
+            raw_title=rec_name.hint,
+            days_of_week=[day.strftime("%A")] if day else [],
+            teacher_surname=teacher_surname,
+            thumbnails=thumbnails,
+        )
+    except Exception:
+        logger.exception("Could not build a course suggestion from %r", rec_name.hint)
+        return None
+    if not parsed.get("course_name"):
+        return None
+    return {
+        "course_name": parsed["course_name"],
+        "lms_course_id": parsed.get("lms_course_id") or "",
+        "thumbnail_id": parsed.get("thumbnail_id"),
+        "color": parsed.get("color") or "#3b82f6",
+    }
 
 
 def import_schedule_json(

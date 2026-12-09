@@ -191,8 +191,24 @@ export interface PreviewItem {
   lms_status: string | null;
   lms_details: string | null;
   record_id: number | null;
-  match_source?: 'calendar_rescheduled' | 'calendar' | 'schedule' | null;
+  match_source?: 'calendar_rescheduled' | 'calendar' | 'schedule' | 'filename' | null;
   calendar_event_title?: string | null;
+  /** Lesson date (YYYY-MM-DD, school time) and its weekday, "" when unknown */
+  lesson_date_iso?: string;
+  lesson_day_of_week?: string;
+  /** false when the name had only a date ("07.12.26 Blender Pro3.mp4") */
+  has_time?: boolean;
+  /** Course words found in the folder / file name, e.g. "Blender Pro3" */
+  course_hint?: string;
+  /** For an unmatched row: course built from the file name, applied with one click */
+  suggested_course?: SuggestedCourse | null;
+}
+
+export interface SuggestedCourse {
+  course_name: string;
+  lms_course_id: string;
+  thumbnail_id: number | null;
+  color: string;
 }
 
 export interface UploadRecordItem {

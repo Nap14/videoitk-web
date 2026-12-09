@@ -13,6 +13,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import CourseAlias, ScheduleSlot, Thumbnail, User
+from app.services.calendar_parser import normalize_alias_key
+from app.services.google_calendar_service import upsert_course_alias
 from app.services.schedule_matcher import (
     DAYS_ORDER,
     convert_weekly_slot_tz,
@@ -39,6 +41,9 @@ class SlotPayload(BaseModel):
     color: str = Field(default="#3b82f6", max_length=32)
     # If another lesson already occupies this exact day/time: replace it (True) or return 409 (False)
     overwrite: bool = False
+    # Words from a video file name the slot was created from ("Blender Pro3"): remembered as an alias of
+    # the course, so future files named like that are matched to it.
+    name_hint: str = Field(default="", max_length=255)
 
 
 def _normalize_day_time(day: str, start_time: str) -> tuple[str, str]:
@@ -189,9 +194,34 @@ def create_slot(
     slot = ScheduleSlot(user_id=user.id, day_of_week=slot_day, start_time=slot_time, timezone=slot_tz)
     _apply_payload(slot, payload, thumb_id)
     db.add(slot)
+    _remember_name_hint(db, user, payload, thumb_id)
     db.commit()
     db.refresh(slot)
     return {"slot": serialize_slot(slot, _tz_key(payload.input_timezone or user.timezone, settings.SCHOOL_TIMEZONE))}
+
+
+def _remember_name_hint(db: Session, user: User, payload: SlotPayload, thumb_id: Optional[int]) -> None:
+    hint = payload.name_hint.strip()
+    course = payload.course_name.strip()
+    if not hint or normalize_alias_key(hint) == normalize_alias_key(course):
+        return
+    existing = (
+        db.query(CourseAlias)
+        .filter(CourseAlias.user_id == user.id, CourseAlias.alias_key == normalize_alias_key(hint))
+        .first()
+    )
+    if existing and existing.is_ignored:
+        return  # the teacher explicitly ignores this title in calendar sync
+    upsert_course_alias(
+        db=db,
+        user=user,
+        raw_title=hint,
+        is_ignored=False,
+        course_name=course,
+        lms_course_id=payload.lms_course_id,
+        thumbnail_id=thumb_id,
+        color=payload.color,
+    )
 
 
 @router.put("/{slot_id}")

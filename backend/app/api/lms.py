@@ -142,9 +142,15 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
         db.commit()
         return rec
 
-    try:
-        dt = datetime.strptime(rec.lesson_date_str, "%d.%m.%Y %H:%M")
-    except ValueError:
+    dt: Optional[datetime] = None
+    # "dd.mm.YYYY" alone comes from a video file named only with a date; LMS lessons need just the date
+    for fmt in ("%d.%m.%Y %H:%M", "%d.%m.%Y"):
+        try:
+            dt = datetime.strptime(rec.lesson_date_str.strip(), fmt)
+            break
+        except ValueError:
+            continue
+    if dt is None:
         rec.lms_status = "failed"
         rec.lms_details = f"Некоректний формат дати уроку: {rec.lesson_date_str}"
         db.commit()

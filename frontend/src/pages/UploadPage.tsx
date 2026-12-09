@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CalendarPlus,
   CheckCircle2,
   ExternalLink,
   FileSpreadsheet,
@@ -12,8 +13,11 @@ import {
   Terminal,
   Trash2,
   UploadCloud,
+  Wand2,
+  X,
   XCircle,
 } from 'lucide-react';
+import { DAYS, LessonModal } from '../components/LessonModal';
 import { apiFetch, getStoredToken } from '../lib/api';
 import { lmsStatusLabel } from '../lib/statusLabels';
 import {
@@ -28,8 +32,10 @@ import {
 import { formatBytes } from '../lib/timezones';
 import type {
   CourseOption,
+  LmsCourseOption,
   LmsHealth,
   PreviewItem,
+  SuggestedCourse,
   ThumbnailItem,
   UploadRecordItem,
 } from '../lib/types';
@@ -55,6 +61,62 @@ interface CsvPreviewRow {
   status: 'ready' | 'synced' | 'failed' | 'auth_error' | 'skipped';
   lessonName?: string;
   details?: string;
+}
+
+/** A lesson found in video names that has no slot in the weekly schedule yet */
+interface MissingLesson {
+  key: string;
+  dayOfWeek: string;
+  hint: string;
+  suggestion: SuggestedCourse;
+  fileNames: string[];
+  defaultTime: string;
+  timeNote: string;
+}
+
+/** A lesson can go to YouTube / LMS only with a known date: it is part of the title and of the LMS lesson */
+const hasLessonDate = (r: PreviewItem) => Boolean(r.lesson_date_iso);
+
+const isoToDmy = (iso: string) => {
+  const [y, m, d] = iso.split('-');
+  return `${d}.${m}.${y}`;
+};
+
+const DAY_KEYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const normHint = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+
+function hhmmInZone(ms: number, tz: string): { date: string; hhmm: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(ms));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+  return { date: `${get('year')}-${get('month')}-${get('day')}`, hhmm: `${get('hour')}:${get('minute')}` };
+}
+
+/**
+ * Start time to prefill for a lesson known only by date: the video file was saved when the
+ * recording ended, so take its modification time minus the lesson length, rounded down to :00/:30.
+ */
+function guessStartFromFile(
+  lastModified: number | undefined,
+  lessonDateIso: string,
+  durationMin: number,
+  tz: string
+): string | null {
+  if (!lastModified) return null;
+  const saved = hhmmInZone(lastModified, tz);
+  if (saved.date !== lessonDateIso) return null; // copied later / another day: the time says nothing
+  const start = hhmmInZone(lastModified - durationMin * 60_000, tz);
+  if (start.date !== lessonDateIso) return null;
+  const [h, m] = start.hhmm.split(':').map(Number);
+  return `${String(h).padStart(2, '0')}:${m >= 30 ? '30' : '00'}`;
 }
 
 function parseCsvLines(text: string): string[][] {
@@ -114,6 +176,11 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [csvRows, setCsvRows] = useState<CsvPreviewRow[]>([]);
   const [savedFolderNeedsPerm, setSavedFolderNeedsPerm] = useState<string | null>(null);
   const [openTooltipFolder, setOpenTooltipFolder] = useState<string | null>(null);
+  const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
+  const [addingLesson, setAddingLesson] = useState<MissingLesson | null>(null);
+  const [hiddenMissingKeys, setHiddenMissingKeys] = useState<string[]>([]);
+  /** Rows where the teacher chose to type the LMS course ID instead of picking from the dropdown */
+  const [manualLmsRows, setManualLmsRows] = useState<string[]>([]);
 
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -122,7 +189,19 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     setLogs((prev) => [...prev, `[${ts}] ${msg}`]);
   };
 
+  // SendPulse courses for the LMS dropdown; empty when the token is missing / dead (then the ID is typed)
+  const loadLmsCourses = async () => {
+    try {
+      const res = await apiFetch<{ courses: LmsCourseOption[]; lms_health?: LmsHealth }>('/api/lms/courses');
+      setLmsCourses(res.courses || []);
+      if (res.lms_health) onLmsHealthChange(res.lms_health);
+    } catch {
+      setLmsCourses([]);
+    }
+  };
+
   useEffect(() => {
+    void loadLmsCourses();
     (async () => {
       try {
         const [schedRes, thumbRes] = await Promise.all([
@@ -157,7 +236,16 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTimezone]);
 
-  const buildPreview = async (scanned: LocalZoomFolder[], tz: string) => {
+  const loadCourses = async () => {
+    try {
+      const schedRes = await apiFetch<{ courses: CourseOption[] }>('/api/schedule');
+      setCourses(schedRes.courses || []);
+    } catch {
+      // ignore
+    }
+  };
+
+  const buildPreview = async (scanned: LocalZoomFolder[], tz: string, keepEdits = false) => {
     setScanning(true);
     try {
       const res = await apiFetch<{ items: PreviewItem[] }>('/api/uploads/preview', {
@@ -175,16 +263,35 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
       const mapped: EditableRow[] = res.items.map((item) => ({
         ...item,
-        selected: item.status === 'ready',
+        // A course found only by name on a day without that lesson (a move?) is offered, not pre-selected
+        selected: item.status === 'ready' && item.match_source !== 'filename',
         manualCourseMode:
           Boolean(item.course_name) &&
           !courses.some((c) => c.course_name === item.course_name),
         progress: item.status === 'already_uploaded' ? 100 : 0,
         liveStatus: '',
       }));
-      setRows(mapped);
+      setRows((prev) => {
+        if (!keepEdits) return mapped;
+        // Re-scan after adding a lesson to the schedule: keep courses the teacher already set by hand
+        const prevByFolder = new Map(prev.map((r) => [r.folder_name, r]));
+        return mapped.map((r) => {
+          const old = prevByFolder.get(r.folder_name);
+          if (r.course_name || !old?.course_name.trim() || r.status !== 'unmatched') return r;
+          return {
+            ...r,
+            course_name: old.course_name,
+            lms_course_id: old.lms_course_id,
+            thumbnail_id: old.thumbnail_id,
+            youtube_title: old.youtube_title,
+            manualCourseMode: old.manualCourseMode,
+            status: 'ready',
+            selected: old.selected,
+          };
+        });
+      });
       appendLog(
-        `Проскановано папок: ${mapped.length} (готово до заливки: ${
+        `Знайдено записів: ${mapped.length} (готово до заливки: ${
           mapped.filter((r) => r.status === 'ready').length
         }, пояс: ${tz})`
       );
@@ -239,9 +346,60 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           course_name: newCourse,
           lms_course_id: matchedCourse ? matchedCourse.lms_course_id : r.lms_course_id,
           thumbnail_id: matchedCourse ? matchedCourse.thumbnail_id : r.thumbnail_id,
-          youtube_title: newCourse && datePart ? `${newCourse}/${datePart}${r.part_suffix}` : '',
-          status: newCourse && r.mp4_filename ? 'ready' : r.status,
-          selected: Boolean(newCourse && r.mp4_filename && !r.already_youtube_url),
+          youtube_title: newCourse && hasLessonDate(r) ? `${newCourse}/${datePart}${r.part_suffix}` : '',
+          status: newCourse && r.mp4_filename && hasLessonDate(r) ? 'ready' : r.status,
+          selected: Boolean(newCourse && r.mp4_filename && hasLessonDate(r) && !r.already_youtube_url),
+        };
+      })
+    );
+  };
+
+  const applySuggestedCourse = (idx: number) => {
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx || !r.suggested_course) return r;
+        const sug = r.suggested_course;
+        const known = courses.find((c) => c.course_name === sug.course_name);
+        const datePart = r.lesson_date_str.split(' ')[0] || '';
+        return {
+          ...r,
+          course_name: sug.course_name,
+          lms_course_id: known?.lms_course_id || sug.lms_course_id || r.lms_course_id,
+          thumbnail_id: known?.thumbnail_id ?? sug.thumbnail_id ?? r.thumbnail_id,
+          youtube_title: hasLessonDate(r) ? `${sug.course_name}/${datePart}${r.part_suffix}` : '',
+          manualCourseMode: !known,
+          status: r.mp4_filename && hasLessonDate(r) ? 'ready' : r.status,
+          selected: Boolean(r.mp4_filename && hasLessonDate(r) && !r.already_youtube_url),
+        };
+      })
+    );
+  };
+
+  const openAddLesson = async (lesson: MissingLesson) => {
+    setAddingLesson(lesson);
+    if (lmsCourses.length === 0) {
+      await loadLmsCourses();
+    }
+  };
+
+  /** The teacher types the date of a video whose name has none (e.g. Zoom's raw "video1360282743.mp4") */
+  const setRowDate = (idx: number, iso: string) => {
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        if (!iso) {
+          return { ...r, lesson_date_iso: '', lesson_date_str: 'Невідома дата', youtube_title: '', status: 'unmatched', selected: false };
+        }
+        const dmy = isoToDmy(iso);
+        const course = r.course_name.trim();
+        return {
+          ...r,
+          lesson_date_iso: iso,
+          lesson_date_str: dmy,
+          lesson_day_of_week: DAY_KEYS[new Date(`${iso}T12:00:00`).getDay()],
+          youtube_title: course ? `${course}/${dmy}${r.part_suffix}` : '',
+          status: course && r.mp4_filename ? 'ready' : r.status,
+          selected: Boolean(course && r.mp4_filename && !r.already_youtube_url),
         };
       })
     );
@@ -451,7 +609,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
   const startSingleUpload = async (idx: number) => {
     const row = rows[idx];
-    if (!row || !row.mp4_filename || !row.course_name.trim()) return;
+    if (!row || !row.mp4_filename || !row.course_name.trim() || !hasLessonDate(row)) return;
     const localMap = new Map(localFolders.map((f) => [f.folderName, f]));
     const localObj = localMap.get(row.folder_name);
     if (!localObj) return;
@@ -464,14 +622,15 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const handleDeleteFolder = async (folderName: string) => {
     const localObj = localFolders.find((f) => f.folderName === folderName);
     if (!localObj || !localObj.parentDirHandle) return;
-    if (!window.confirm(`Видалити папку «${folderName}» з диска назавжди?`)) return;
+    const what = localObj.isLooseFile ? 'відео' : 'папку';
+    if (!window.confirm(`Видалити ${what} «${folderName}» з диска назавжди?`)) return;
 
     try {
       const ok = await deleteLocalZoomFolder(localObj);
       if (ok) {
         setLocalFolders((prev) => prev.filter((f) => f.folderName !== folderName));
         setRows((prev) => prev.filter((r) => r.folder_name !== folderName));
-        appendLog(`🗑 Папку видалено з диска: ${folderName}`);
+        appendLog(`🗑 ${localObj.isLooseFile ? 'Відео' : 'Папку'} видалено з диска: ${folderName}`);
       }
     } catch (err) {
       appendLog(`Не вдалося видалити папку: ${err instanceof Error ? err.message : String(err)}`);
@@ -486,7 +645,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
     const targets = rows
       .map((r, idx) => ({ row: r, idx }))
-      .filter(({ row }) => row.selected && row.mp4_filename && row.course_name.trim());
+      .filter(({ row }) => row.selected && row.mp4_filename && row.course_name.trim() && hasLessonDate(row));
 
     if (targets.length === 0) {
       appendLog('Не обрано жодного запису з курсом та відеофайлом для завантаження.');
@@ -509,9 +668,61 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   };
 
   const hasHandles = localFolders.some((f) => Boolean(f.parentDirHandle));
-  const selectableRows = rows.filter((r) => Boolean(r.mp4_filename));
+  const selectableRows = rows.filter((r) => Boolean(r.mp4_filename) && hasLessonDate(r));
   const allSelectableSelected =
     selectableRows.length > 0 && selectableRows.every((r) => r.selected);
+
+  // Lessons found in file / folder names that the weekly schedule doesn't have (matched by nothing)
+  const missingLessons: MissingLesson[] = (() => {
+    const byKey = new Map<string, MissingLesson>();
+    for (const r of rows) {
+      if (!r.mp4_filename || r.already_youtube_url || r.matched_slot_id || r.match_source) continue;
+      if (!r.lesson_day_of_week) continue;
+      // A Zoom recording with an exact time but a default topic ("Personal Meeting Room") is still a
+      // lesson missing from the schedule: offered without a name, the teacher types it in the form.
+      if (!r.course_hint && !r.has_time) continue;
+      const suggestion: SuggestedCourse =
+        r.suggested_course ||
+        (r.course_name.trim()
+          ? { course_name: r.course_name, lms_course_id: r.lms_course_id, thumbnail_id: r.thumbnail_id, color: '#3b82f6' }
+          : { course_name: '', lms_course_id: '', thumbnail_id: null, color: '#3b82f6' });
+      const lessonTime = r.has_time ? r.lesson_date_str.split(' ')[1] || '' : '';
+      const key = r.course_hint
+        ? `${r.lesson_day_of_week}|${normHint(r.course_hint)}`
+        : `${r.lesson_day_of_week}|@${lessonTime}`;
+      if (hiddenMissingKeys.includes(key)) continue;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.fileNames.push(r.mp4_filename);
+        continue;
+      }
+      let defaultTime = '18:00';
+      let timeNote = 'У назві файлу немає часу — вкажіть, о котрій починається урок.';
+      if (r.has_time) {
+        defaultTime = r.lesson_date_str.split(' ')[1] || defaultTime;
+        timeNote = 'Час узято з назви папки Zoom.';
+      } else {
+        const local = localFolders.find((f) => f.folderName === r.folder_name);
+        const guess = guessStartFromFile(local?.lastModified, r.lesson_date_iso || '', 60, activeTimezone);
+        if (guess) {
+          defaultTime = guess;
+          timeNote = `Час приблизний (за часом збереження відео) — перевірте його.`;
+        }
+      }
+      byKey.set(key, {
+        key,
+        dayOfWeek: r.lesson_day_of_week,
+        hint: r.course_hint || '',
+        suggestion,
+        fileNames: [r.mp4_filename],
+        defaultTime,
+        timeNote,
+      });
+    }
+    return Array.from(byKey.values());
+  })();
+
+  const dayLabel = (key: string) => DAYS.find((d) => d.key === key)?.label || key;
 
   const myThumbnails = thumbnails.filter((t) => t.is_owner);
   const sharedThumbnails = thumbnails.filter((t) => !t.is_owner && t.is_shared);
@@ -714,6 +925,60 @@ export const UploadPage: React.FC<UploadPageProps> = ({
         </div>
       )}
 
+      {/* Lessons from file names that are not in the weekly schedule yet */}
+      {mode !== '3' && missingLessons.length > 0 && (
+        <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-indigo-300" />
+              <div>
+                <div className="text-sm font-semibold text-white">
+                  Виявлено уроки, яких ще немає в розкладі. Бажаєте їх додати?
+                </div>
+                <div className="mt-0.5 text-xs text-indigo-200/80">
+                  Назви відео підказують курс і день. Після додавання такі записи розпізнаватимуться
+                  автоматично, і наступного разу теж.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHiddenMissingKeys((prev) => [...prev, ...missingLessons.map((l) => l.key)])}
+              title="Сховати"
+              className="rounded-lg p-1 text-indigo-300/70 hover:bg-indigo-500/20 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {missingLessons.map((lesson) => (
+              <button
+                key={lesson.key}
+                type="button"
+                disabled={running}
+                onClick={() => void openAddLesson(lesson)}
+                title={lesson.fileNames.join('\n')}
+                className="inline-flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-100 hover:border-indigo-300 hover:bg-indigo-500/20 disabled:opacity-40"
+              >
+                <span className="font-semibold text-indigo-200">{dayLabel(lesson.dayOfWeek)}</span>
+                {lesson.suggestion.course_name ? (
+                  <span>{lesson.suggestion.course_name}</span>
+                ) : (
+                  <span className="italic text-slate-400">{lesson.defaultTime} · назву вкажете у формі</span>
+                )}
+                {lesson.fileNames.length > 1 && (
+                  <span className="text-slate-400">({lesson.fileNames.length} відео)</span>
+                )}
+                <span className="inline-flex items-center gap-0.5 font-semibold text-indigo-300">
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  Додати
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Preview Table */}
       {mode !== '3' && rows.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
@@ -730,7 +995,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                         const checked = e.target.checked;
                         setRows((prev) =>
                           prev.map((r) =>
-                            r.mp4_filename ? { ...r, selected: checked } : r
+                            r.mp4_filename && hasLessonDate(r) ? { ...r, selected: checked } : r
                           )
                         );
                       }}
@@ -740,7 +1005,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                   </th>
                   <th className="px-4 py-3">Дата / Папка Zoom</th>
                   <th className="px-4 py-3">Курс</th>
-                  <th className="px-4 py-3">LMS ID & Обкладинка</th>
+                  <th className="px-4 py-3">Курс LMS & Обкладинка</th>
                   <th className="px-4 py-3">Статус / Прогрес</th>
                 </tr>
               </thead>
@@ -755,7 +1020,8 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                     <td className="px-4 py-3 align-top">
                       <input
                         type="checkbox"
-                        disabled={running || !row.mp4_filename}
+                        disabled={running || !row.mp4_filename || !hasLessonDate(row)}
+                        title={hasLessonDate(row) ? undefined : 'Спочатку вкажіть дату уроку'}
                         checked={row.selected}
                         onChange={(e) => updateRowField(idx, 'selected', e.target.checked)}
                         className="mt-1 rounded border-slate-700 bg-slate-900"
@@ -764,7 +1030,11 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
                     <td className="px-4 py-3 align-top">
                       <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
-                        <span>{row.lesson_date_str}</span>
+                        {hasLessonDate(row) || row.already_youtube_url ? (
+                          <span>{row.lesson_date_str}</span>
+                        ) : (
+                          <span className="text-amber-300">Невідома дата</span>
+                        )}
                         {row.part_suffix && (
                           <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] text-indigo-300">
                             {row.part_suffix.trim()}
@@ -794,10 +1064,47 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                             📅 Календар
                           </span>
                         )}
+                        {row.match_source === 'filename' && (
+                          <span
+                            title={`Курс розпізнано за назвою «${row.course_hint || row.folder_name}»`}
+                            className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300"
+                          >
+                            📄 За назвою
+                          </span>
+                        )}
                       </div>
-                      <div className="mt-0.5 max-w-xs truncate text-[11px] text-slate-400" title={row.folder_name}>
-                        {row.folder_name}
-                      </div>
+                      {row.folder_name !== row.mp4_filename && (
+                        <div className="mt-0.5 max-w-xs truncate text-[11px] text-slate-400" title={row.folder_name}>
+                          {row.folder_name}
+                        </div>
+                      )}
+                      {!hasLessonDate(row) && !row.already_youtube_url && row.mp4_filename && (() => {
+                        const local = localFolders.find((f) => f.folderName === row.folder_name);
+                        const fileDate = local?.lastModified
+                          ? hhmmInZone(local.lastModified, activeTimezone).date
+                          : '';
+                        return (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="date"
+                              disabled={running}
+                              onChange={(e) => setRowDate(idx, e.target.value)}
+                              className="rounded-lg border border-amber-500/40 bg-slate-950 px-2 py-1 text-xs text-white"
+                            />
+                            {fileDate && (
+                              <button
+                                type="button"
+                                disabled={running}
+                                onClick={() => setRowDate(idx, fileDate)}
+                                title="Дата, коли файл було збережено. Якщо відео копіювали пізніше, вона може бути іншою."
+                                className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                              >
+                                Дата файлу: {isoToDmy(fileDate)}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div className="mt-0.5 text-[11px] text-slate-500">
                         {row.mp4_filename
                           ? `${row.mp4_filename} (${formatBytes(row.size_bytes)})`
@@ -866,19 +1173,78 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                             )}
                           </div>
                         )}
+                        {!row.course_name.trim() && row.suggested_course && (
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={() => applySuggestedCourse(idx)}
+                            title={`З назви «${row.course_hint}»`}
+                            className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                          >
+                            <Wand2 className="h-3 w-3 shrink-0" />
+                            <span className="truncate">Підставити «{row.suggested_course.course_name}»</span>
+                          </button>
+                        )}
                       </div>
                     </td>
 
                     <td className="px-4 py-3 align-top">
                       <div className="flex flex-col gap-1.5 max-w-[190px]">
-                        <input
-                          type="text"
-                          disabled={running}
-                          value={row.lms_course_id}
-                          onChange={(e) => updateRowField(idx, 'lms_course_id', e.target.value)}
-                          placeholder="LMS Course ID"
-                          className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-200 placeholder-slate-500"
-                        />
+                        {lmsCourses.length > 0 && !manualLmsRows.includes(row.folder_name) ? (
+                          (() => {
+                            const current = lmsCourses.find((c) => c.id === row.lms_course_id);
+                            return (
+                              <select
+                                disabled={running}
+                                value={row.lms_course_id}
+                                title={current ? `${current.name} (${current.id})` : row.lms_course_id || 'Курс у LMS'}
+                                onChange={(e) => {
+                                  if (e.target.value === '__MANUAL__') {
+                                    setManualLmsRows((prev) => [...prev, row.folder_name]);
+                                  } else {
+                                    updateRowField(idx, 'lms_course_id', e.target.value);
+                                  }
+                                }}
+                                className={`rounded-lg border bg-slate-950 px-2 py-1 text-xs ${
+                                  row.lms_course_id ? 'border-slate-800 text-slate-200' : 'border-slate-800 text-slate-500'
+                                }`}
+                              >
+                                <option value="">— Курс у LMS —</option>
+                                {row.lms_course_id && !current && (
+                                  <option value={row.lms_course_id}>ID {row.lms_course_id} (немає в списку)</option>
+                                )}
+                                {lmsCourses.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name} ({c.id})
+                                  </option>
+                                ))}
+                                <option value="__MANUAL__">✏️ Ввести ID вручну...</option>
+                              </select>
+                            );
+                          })()
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              disabled={running}
+                              value={row.lms_course_id}
+                              onChange={(e) => updateRowField(idx, 'lms_course_id', e.target.value)}
+                              placeholder="LMS Course ID"
+                              className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-200 placeholder-slate-500"
+                            />
+                            {lmsCourses.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={running}
+                                onClick={() => setManualLmsRows((prev) => prev.filter((f) => f !== row.folder_name))}
+                                title="Обрати зі списку курсів LMS"
+                                className="rounded-lg border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-400 hover:text-white"
+                              >
+                                Список
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <select
                           disabled={running}
                           value={row.thumbnail_id ?? ''}
@@ -919,7 +1285,9 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                         const localObj = localFolders.find((f) => f.folderName === row.folder_name);
                         const canDeleteFolder = Boolean(localObj?.parentDirHandle);
                         const canUploadSingle =
-                          Boolean(row.mp4_filename && row.course_name.trim() && !row.already_youtube_url);
+                          Boolean(
+                            row.mp4_filename && row.course_name.trim() && hasLessonDate(row) && !row.already_youtube_url
+                          );
                         const lmsOk = row.lms_status === 'synced';
                         const lmsInfoText =
                           row.lms_details || 'Детальна інформація відсутня (перевірте токен LMS або ID курсу)';
@@ -997,6 +1365,11 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                                       ? 'Необхідна локальна конвертація в Zoom (.zoom → .mp4)'
                                       : 'Не знайдено відео (.mp4)'}
                                   </span>
+                                ) : !hasLessonDate(row) ? (
+                                  <span className="inline-flex items-center gap-1.5 text-amber-300">
+                                    <HelpCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                                    Вкажіть дату уроку — без неї не буде назви на YouTube і заняття в LMS
+                                  </span>
                                 ) : !row.course_name.trim() ? (
                                   <span className="inline-flex items-center gap-1.5 text-slate-400">
                                     <HelpCircle className="h-4 w-4 shrink-0 text-slate-500" />
@@ -1029,7 +1402,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                                     type="button"
                                     disabled={running}
                                     onClick={() => handleDeleteFolder(row.folder_name)}
-                                    title="Видалити папку з диска"
+                                    title={localObj?.isLooseFile ? 'Видалити відео з диска' : 'Видалити папку з диска'}
                                     className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
@@ -1092,6 +1465,30 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           )}
         </div>
       </div>
+      {addingLesson && (
+        <LessonModal
+          defaultDay={addingLesson.dayOfWeek}
+          defaultTime={addingLesson.defaultTime}
+          defaults={{
+            courseName: addingLesson.suggestion.course_name,
+            lmsCourseId: addingLesson.suggestion.lms_course_id,
+            thumbnailId: addingLesson.suggestion.thumbnail_id,
+            color: addingLesson.suggestion.color,
+          }}
+          nameHint={addingLesson.hint}
+          note={`${addingLesson.fileNames.join(', ')}. ${addingLesson.timeNote}`}
+          activeTimezone={activeTimezone}
+          thumbnails={thumbnails}
+          lmsCourses={lmsCourses}
+          onClose={() => setAddingLesson(null)}
+          onSaved={async () => {
+            appendLog(`Додано в розклад: ${dayLabel(addingLesson.dayOfWeek)} — «${addingLesson.hint || addingLesson.defaultTime}»`);
+            setAddingLesson(null);
+            await loadCourses();
+            await buildPreview(localFolders, activeTimezone, true);
+          }}
+        />
+      )}
     </div>
   );
 };
