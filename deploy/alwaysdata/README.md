@@ -276,6 +276,11 @@ git push
 bash deploy/alwaysdata/deploy.sh ACCOUNT
 ```
 
+Перед оновленням `deploy.sh` завжди робить повний бекап даних сервера (БД, обкладинки,
+секрети, `.env`) і зберігає його на Mac у `~/videoitk-backups/`. Якщо бекап не вдався,
+деплой зупиняється. Відновлення: `scp` архів на сервер →
+`bash ~/videoitk/app/deploy/alwaysdata/restore.sh <архів>`.
+
 ## Корисні команди (на сервері, після `ssh ACCOUNT@ssh-ACCOUNT.alwaysdata.net`)
 
 | Що | Команда |
