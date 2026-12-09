@@ -43,7 +43,7 @@ def _slot(uid: int, day: str, hh: int, name: str, series: str) -> ScheduleSlot:
 
 
 def _setup(make_user, monkeypatch, events, slots_spec, regular_times):  # type: ignore[no-untyped-def]
-    hdr = make_user(role="teacher", timezone="Europe/Kyiv")
+    hdr = make_user(role="superadmin", timezone="Europe/Kyiv")
     with SessionLocal() as db:
         u = db.query(User).filter(User.email == hdr["X-Test-Email"]).first()
         u.google_calendar_id = "school"

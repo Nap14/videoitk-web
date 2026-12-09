@@ -19,6 +19,8 @@ export interface YoutubeStatus {
 }
 
 export interface CalendarStatus {
+  /** Feature flag: Google Calendar sync is visible only to the superadmin for now. */
+  feature_enabled: boolean;
   connected: boolean;
   has_client_secret: boolean;
   has_gemini_key: boolean;

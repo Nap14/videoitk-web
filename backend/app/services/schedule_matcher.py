@@ -176,7 +176,9 @@ def preview_scanned_folders(
     teacher_surname = ""
     school_admin_email = ""
 
-    if user.google_calendar_sync_enabled and valid_dts:
+    from app.services.google_calendar_service import calendar_feature_enabled
+
+    if user.google_calendar_sync_enabled and valid_dts and calendar_feature_enabled(user):
         try:
             from app.services.calendar_parser import extract_teacher_surname
             from app.services.google_calendar_service import (

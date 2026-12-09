@@ -42,6 +42,14 @@ MATCH_EARLY_MINUTES = 5
 MATCH_LATE_MINUTES = 5
 
 
+def calendar_feature_enabled(user: User) -> bool:
+    """
+    Feature flag: Google Calendar sync is still being tested, so for now only the superadmin sees it.
+    To open it to everyone, return True here.
+    """
+    return user.role == "superadmin"
+
+
 def get_gemini_api_key(db: Session) -> str:
     """School-wide Gemini key, stored encrypted in school_settings (set by admin / superadmin)."""
     return decrypt_str(get_school_settings(db).gemini_api_key_encrypted or "").strip()
@@ -95,6 +103,8 @@ def inspect_calendar_status(
     redirect_uri_hint: Optional[str] = None,
     youtube_redirect_uri_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if not calendar_feature_enabled(user):
+        return {"feature_enabled": False, "connected": False, "sync_enabled": False}
     has_secret = get_google_client_secret() is not None
     has_gemini = bool(get_gemini_api_key(db)) if db is not None else False
     creds = get_valid_calendar_credentials(user)
@@ -102,6 +112,7 @@ def inspect_calendar_status(
     school_admin_email = get_effective_calendar_admin_email(db)
 
     return {
+        "feature_enabled": True,
         "connected": connected,
         "has_client_secret": has_secret,
         "has_gemini_key": has_gemini,

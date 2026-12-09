@@ -90,7 +90,7 @@ def test_single_event_past_vs_future(monkeypatch) -> None:
 
 
 def test_preview_proposes_and_apply_deletes_only_ended_synced_slots(client, make_user, monkeypatch) -> None:
-    hdr = make_user(role="teacher", timezone="Europe/Kyiv")
+    hdr = make_user(role="superadmin", timezone="Europe/Kyiv")
     with SessionLocal() as db:
         u = db.query(User).filter(User.email == hdr["X-Test-Email"]).first()
         u.google_calendar_id = "school"

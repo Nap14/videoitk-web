@@ -89,7 +89,7 @@ def test_pkce_verifier_survives_from_start_to_callback(
     """Google demands the PKCE code_verifier at the exchange ("Missing code verifier" otherwise)."""
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
-    hdr = make_user(role="teacher")
+    hdr = make_user(role="superadmin")  # the calendar flow is behind the superadmin-only feature flag
 
     start = client.get(f"{prefix}/oauth/start", headers=hdr).json()
     qs = parse_qs(urlparse(start["auth_url"]).query)

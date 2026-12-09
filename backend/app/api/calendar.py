@@ -25,6 +25,7 @@ from app.services.google_calendar_service import (
     build_calendar_oauth_url,
     build_weekly_sync_preview,
     disconnect_google_calendar,
+    calendar_feature_enabled,
     exchange_calendar_oauth_code,
     get_effective_calendar_admin_email,
     get_valid_calendar_credentials,
@@ -38,6 +39,17 @@ from app.services.lms_service import get_school_settings
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
 logger = logging.getLogger("videoitk.calendar_api")
+
+
+def require_calendar_feature(user: User = Depends(get_current_user)) -> User:
+    if not calendar_feature_enabled(user):
+        raise HTTPException(status_code=403, detail="Синхронізація з Google Calendar поки недоступна")
+    return user
+
+
+def require_calendar_admin(user: User = Depends(require_admin)) -> User:
+    """School-wide calendar settings: admin role AND the calendar feature flag."""
+    return require_calendar_feature(user)
 
 
 def _base_url(request: Request) -> str:
@@ -140,7 +152,7 @@ def calendar_status(
 def update_school_calendar_admin_email(
     req: UpdateSchoolCalendarAdminRequest,
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_calendar_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     cleaned = req.calendar_admin_email.strip().lower()
@@ -157,7 +169,7 @@ def update_school_calendar_admin_email(
 def update_gemini_key(
     req: UpdateGeminiKeyRequest,
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_calendar_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     set_gemini_api_key(db, req.api_key)
@@ -167,7 +179,7 @@ def update_gemini_key(
 @router.delete("/gemini-key")
 def remove_gemini_key(
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_calendar_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     set_gemini_api_key(db, "")
@@ -178,7 +190,7 @@ def remove_gemini_key(
 def start_calendar_oauth(
     request: Request,
     frontend_return_url: str = Query(default="/settings"),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
 ) -> Dict[str, str]:
     redirect_uri = _redirect_uri(request)
     verifier, pkce = pkce_state_fields()
@@ -223,6 +235,8 @@ def calendar_oauth_callback(
     user = db.query(User).filter(User.id == uid).first()
     if not user:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
+    if not calendar_feature_enabled(user):
+        return RedirectResponse(url=f"{ret}{sep}calendar=error")
 
     try:
         exchange_calendar_oauth_code(
@@ -241,7 +255,7 @@ def calendar_oauth_callback(
 @router.delete("/disconnect")
 def disconnect_calendar_endpoint(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     disconnect_google_calendar(db, user)
@@ -250,7 +264,7 @@ def disconnect_calendar_endpoint(
 
 @router.get("/calendars")
 def get_available_calendars(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     creds = get_valid_calendar_credentials(user)
@@ -272,7 +286,7 @@ def get_available_calendars(
 def update_calendar_settings(
     req: UpdateCalendarSettingsRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     if req.calendar_id is not None and req.calendar_id.strip():
@@ -289,7 +303,7 @@ def update_calendar_settings(
 @router.post("/sync-preview")
 def calendar_sync_preview_endpoint(
     req: SyncPreviewRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
@@ -310,7 +324,7 @@ def calendar_pending_endpoint(
     How many events of the current week the sync popup would show (i.e. not "unchanged").
     Drives the red badge on the Schedule page. No Gemini call; any failure just means "no badge".
     """
-    if get_valid_calendar_credentials(user) is None:
+    if not calendar_feature_enabled(user) or get_valid_calendar_credentials(user) is None:
         return {"pending": 0}
     try:
         preview = build_weekly_sync_preview(db, user, week_offset=0, use_ai=False)
@@ -324,7 +338,7 @@ def calendar_pending_endpoint(
 @router.post("/sync-apply")
 def calendar_sync_apply_endpoint(
     req: SyncApplyRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     raw_items = [it.model_dump() for it in req.items]
@@ -339,7 +353,7 @@ def calendar_sync_apply_endpoint(
 
 @router.get("/aliases")
 def list_course_aliases(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     aliases = (
@@ -354,7 +368,7 @@ def list_course_aliases(
 @router.post("/aliases")
 def create_or_update_alias(
     req: AliasUpsertRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     if not req.is_ignored and not req.course_name.strip():
@@ -390,7 +404,7 @@ def create_or_update_alias(
 @router.delete("/aliases/{alias_id}")
 def delete_course_alias(
     alias_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     alias = (

@@ -204,6 +204,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {calendarStatus?.feature_enabled && (
+            <>
           <button
             type="button"
             onClick={() => {
@@ -243,6 +245,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
             <BookmarkCheck className="h-3.5 w-3.5 text-emerald-400" />
             Еліаси
           </button>
+            </>
+          )}
 
           <input
             ref={importRef}

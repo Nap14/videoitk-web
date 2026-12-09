@@ -141,7 +141,7 @@ def test_lms_courses_endpoint_parses_sendpulse_response(client, make_user, monke
 
 def test_env_oauth_and_ui_gemini_key_and_school_admin_email(client, make_user, monkeypatch) -> None:
     teacher_hdr = make_user(role="teacher")
-    admin_hdr = make_user(role="admin")
+    admin_hdr = make_user(role="superadmin")  # calendar is behind the superadmin-only feature flag
 
     # Regular teacher cannot change school calendar admin email or Gemini key
     assert (
@@ -178,7 +178,7 @@ def test_env_oauth_and_ui_gemini_key_and_school_admin_email(client, make_user, m
         assert ss.gemini_api_key_encrypted and "AIzaUiTestKey" not in ss.gemini_api_key_encrypted
         assert get_gemini_api_key(db) == "AIzaUiTestKey"
 
-    cal_st = client.get("/api/calendar/status", headers=teacher_hdr).json()
+    cal_st = client.get("/api/calendar/status", headers=admin_hdr).json()
     assert cal_st["has_client_secret"] is True
     assert cal_st["has_gemini_key"] is True
     assert cal_st["school_admin_email"] == "school-admin@example.com"
@@ -189,7 +189,7 @@ def test_env_oauth_and_ui_gemini_key_and_school_admin_email(client, make_user, m
 
 
 def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, make_user, monkeypatch) -> None:
-    hdr = make_user(role="teacher", timezone="Europe/Kyiv")
+    hdr = make_user(role="superadmin", timezone="Europe/Kyiv")
     with SessionLocal() as db:
         u = db.query(User).filter(User.email == hdr["X-Test-Email"]).first()
         u.name = "Шевченко О."

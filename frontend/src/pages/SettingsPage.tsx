@@ -47,6 +47,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const [calendars, setCalendars] = useState<GoogleCalendarOption[]>([]);
   const [loadingCalendars, setLoadingCalendars] = useState(false);
+  // Feature flag from the server (superadmin-only while Google Calendar sync is being tested)
+  const calendarEnabled = Boolean(user.calendar?.feature_enabled);
   const [calendarAdminEmail, setCalendarAdminEmail] = useState<string>(
     user.calendar?.school_admin_email || ''
   );
@@ -571,6 +573,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         {/* Card 4: Google Calendar Connection (Per-teacher schedule & reschedules) */}
+        {calendarEnabled && (
         <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -688,6 +691,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Card 5: School System Settings (Admin / Superadmin) */}
         {(user.is_admin || user.is_superadmin) && (
@@ -736,6 +740,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               )}
 
+              {calendarEnabled && (<>
               {/* School Calendar Admin Email */}
               <form
                 onSubmit={handleSaveCalendarAdminEmail}
@@ -827,6 +832,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   )}
                 </div>
               </form>
+              </>)}
             </div>
           </div>
         )}
