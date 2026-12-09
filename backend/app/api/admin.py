@@ -1,0 +1,120 @@
+"""Superadmin-only usage overview: who joined and which parts of the app they use.
+
+Only counts and dates that the app already stores for its own work (no new tracking, no content
+such as video titles, tokens or lesson names). Teachers should know this page exists.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.secret_store import get_shared_youtube_token, get_user_youtube_token
+from app.core.security import require_superadmin
+from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+ACTIVE_DAYS = 30
+
+
+def _iso(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:  # SQLite returns UTC without the offset
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def _aware(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+@router.get("/stats")
+def usage_stats(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=ACTIVE_DAYS)
+
+    uploaded = UploadRecord.youtube_status == "uploaded"
+    up_rows = (
+        db.query(
+            UploadRecord.user_id,
+            func.sum(case((uploaded, 1), else_=0)),
+            func.sum(case((uploaded & (UploadRecord.created_at >= since), 1), else_=0)),
+            func.sum(case((UploadRecord.youtube_status == "failed", 1), else_=0)),
+            func.sum(case((UploadRecord.lms_status == "synced", 1), else_=0)),
+            func.max(case((uploaded, UploadRecord.created_at), else_=None)),
+            func.max(case((UploadRecord.lms_status == "synced", UploadRecord.updated_at), else_=None)),
+        )
+        .group_by(UploadRecord.user_id)
+        .all()
+    )
+    uploads = {
+        uid: {
+            "videos_total": int(total or 0),
+            "videos_recent": int(recent or 0),
+            "videos_failed": int(failed or 0),
+            "lms_synced": int(synced or 0),
+            "last_upload_at": last_up,
+            "last_lms_sync_at": last_sync,
+        }
+        for uid, total, recent, failed, synced, last_up, last_sync in up_rows
+    }
+    slots = dict(db.query(ScheduleSlot.user_id, func.count(ScheduleSlot.id)).group_by(ScheduleSlot.user_id).all())
+    thumbs = dict(
+        db.query(Thumbnail.user_id, func.count(Thumbnail.id))
+        .filter(Thumbnail.is_shared.is_(False))
+        .group_by(Thumbnail.user_id)
+        .all()
+    )
+    shared_channel = get_shared_youtube_token() is not None
+
+    teachers = []
+    for u in db.query(User).order_by(User.created_at).all():
+        up = uploads.get(u.id, {})
+        has_personal = get_user_youtube_token(u.id) is not None  # local file check, no Google call
+        last_up = _aware(up.get("last_upload_at"))
+        teachers.append(
+            {
+                "id": u.id,
+                "name": u.name,
+                "email": u.email,
+                "role": u.role,
+                "joined_at": _iso(u.created_at),
+                "youtube": "personal" if has_personal else ("shared" if shared_channel else "none"),
+                "lms_token_set": bool(u.lms_token_encrypted),
+                "lms_token_ok": u.lms_last_api_ok,
+                "lms_checked_at": _iso(u.lms_last_checked_at),
+                "lms_synced": up.get("lms_synced", 0),
+                "last_lms_sync_at": _iso(up.get("last_lms_sync_at")),
+                "videos_total": up.get("videos_total", 0),
+                "videos_recent": up.get("videos_recent", 0),
+                "videos_failed": up.get("videos_failed", 0),
+                "last_upload_at": _iso(last_up),
+                "schedule_slots": int(slots.get(u.id, 0)),
+                "calendar_sync": bool(u.google_calendar_sync_enabled),
+                "own_thumbnails": int(thumbs.get(u.id, 0)),
+                "active_recently": bool(last_up and last_up >= since),
+            }
+        )
+
+    return {
+        "active_days": ACTIVE_DAYS,
+        "generated_at": now.isoformat(),
+        "totals": {
+            "users": len(teachers),
+            "active_recently": sum(t["active_recently"] for t in teachers),
+            "with_schedule": sum(t["schedule_slots"] > 0 for t in teachers),
+            "using_lms": sum(t["lms_synced"] > 0 for t in teachers),
+            "videos_total": sum(t["videos_total"] for t in teachers),
+            "videos_recent": sum(t["videos_recent"] for t in teachers),
+            "lms_synced": sum(t["lms_synced"] for t in teachers),
+        },
+        "teachers": teachers,
+    }

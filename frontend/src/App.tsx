@@ -13,6 +13,7 @@ import { AuthPage } from './pages/AuthPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StatsPage } from './pages/StatsPage';
 import { ThumbnailsPage } from './pages/ThumbnailsPage';
 import { UploadPage } from './pages/UploadPage';
 
@@ -195,6 +196,7 @@ export const App: React.FC = () => {
             onLmsHealthUpdated={(h, sid) => handleUpdateLmsHealth(h, sid)}
           />
         )}
+        {activeTab === 'stats' && user.is_superadmin && <StatsPage />}
       </main>
 
       {importedLmsToken && (
