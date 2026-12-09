@@ -210,3 +210,32 @@ class CourseAlias(Base):
 
     user = relationship("User", back_populates="course_aliases")
     thumbnail = relationship("Thumbnail")
+
+
+# --- Length guard -----------------------------------------------------------------------------
+# SQLite ignores VARCHAR(n) limits, PostgreSQL rejects longer values with an error (e.g. a long
+# YouTube error message in youtube_details would turn a finished upload into a 500). Every mapped
+# string column is cut to its declared length before INSERT/UPDATE.
+from sqlalchemy import event, inspect as sa_inspect  # noqa: E402
+from sqlalchemy.orm import Mapper  # noqa: E402
+
+
+def fit_to_column(value, column):  # type: ignore[no-untyped-def]
+    length = getattr(column.type, "length", None)
+    if isinstance(value, str) and length and len(value) > length:
+        return value[: max(length - 1, 0)] + "…"
+    return value
+
+
+def _truncate_strings(_mapper, _conn, target) -> None:  # type: ignore[no-untyped-def]
+    for attr in sa_inspect(target).mapper.column_attrs:
+        for col in attr.columns:
+            if isinstance(col.type, String):
+                v = getattr(target, attr.key, None)
+                fitted = fit_to_column(v, col)
+                if fitted is not v:
+                    setattr(target, attr.key, fitted)
+
+
+event.listen(Mapper, "before_insert", _truncate_strings)
+event.listen(Mapper, "before_update", _truncate_strings)

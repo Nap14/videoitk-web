@@ -161,22 +161,50 @@ nano ~/videoitk/app/.env
 
 ## Крок 6 (за бажанням). PostgreSQL замість SQLite
 
-Для ~10 викладачів SQLite повністю достатньо, і це простіше. PostgreSQL варто взяти, якщо
-хочете, щоб базу вів alwaysdata (їхні щоденні дампи) або плануєте пізніше переїзд на інший сервер з Postgres.
-**Якщо не впевнені, пропустіть цей крок.**
+Навіщо: до бази можна підключатися зі свого ПК (DBeaver, pgAdmin, WebStorm/DataGrip).
+Postgres працює на окремому сервері alwaysdata (`postgresql-ACCOUNT…`), а не в процесі сайту,
+тому 256 МБ пам'яті сайту він не займає; з боку застосунку додається лише драйвер (кілька МБ). Застосунок тримає ≤ 7 з'єднань (ліміт alwaysdata: 50 на користувача).
+Дані займають сотні КБ, тож і квота диска тут не проблема.
 
-1. Панель → **Databases → PostgreSQL**. Якщо розділ недоступний на Free, лишайтесь на SQLite.
-2. **Users → Add a user**: ім'я `ACCOUNT_videoitk`, складний пароль (запишіть).
-3. **Databases → Add a database**: ім'я `ACCOUNT_videoitk`, у правах дайте користувачу
-   `ACCOUNT_videoitk` повний доступ.
-4. У `~/videoitk/app/.env`:
-   ```
-   DATABASE_URL=postgresql+psycopg2://ACCOUNT_videoitk:ПАРОЛЬ@postgresql-ACCOUNT.alwaysdata.net:5432/ACCOUNT_videoitk
-   ```
-   Якщо в паролі є символи `@ : / ? # %`, замініть їх на `%40 %3A %2F %3F %23 %25`
-   (або задайте пароль лише з літер і цифр).
+**6.1. Створити базу (панель → Databases → PostgreSQL)**
+1. **Users → Add a user**: `ACCOUNT_videoitk`, складний пароль (запишіть у менеджер паролів).
+2. **Databases → Add a database**: `ACCOUNT_videoitk`, у правах дайте `ACCOUNT_videoitk` **full access**.
+3. (Для ПК) ще один **Users → Add a user**: `ACCOUNT_reader` з правом **read-only** на ту саму базу.
+   Підключайтеся з ПК під ним, а не під користувачем застосунку: випадковий запит із ПК тоді
+   нічого не зіпсує, а пароль застосунку не лежить у налаштуваннях вашого клієнта.
 
-Дані з SQLite перенесете в кроці 8.
+**6.2. Перенести дані (один раз, коли ніхто не завантажує відео)**
+```bash
+bash deploy/alwaysdata/deploy.sh ACCOUNT          # свіжий код + бекап на Mac
+ssh -t ACCOUNT@ssh-ACCOUNT.alwaysdata.net bash videoitk/app/deploy/alwaysdata/migrate-to-postgres.sh
+```
+Скрипт спитає пароль `ACCOUNT_videoitk` і далі:
+1. копіює знімок SQLite у Postgres (спершу оновивши знімок до поточних міграцій) і пише в
+   звіті, скільки рядків перенесено. Задовгі тексти помилок обрізаються, і це видно у звіті;
+2. лише після успішної копії записує `DATABASE_URL` у `.env` (стара версія лишається в `.env.before-postgres`);
+3. перейменовує `videoitk.db` у `videoitk.db.migrated-…` (запасна копія).
+
+Одразу після цього: **панель → Web → Sites → Restart**. Перевірка: увійти на сайт і відкрити історію завантажень.
+
+Відкат: команду для нього скрипт друкує наприкінці (повернути `videoitk.db` і `.env`, потім Restart).
+
+**6.3. Підключення з ПК**
+
+| Поле | Значення |
+|---|---|
+| Host | `postgresql-ACCOUNT.alwaysdata.net` |
+| Port | `5432` |
+| Database | `ACCOUNT_videoitk` |
+| User / Password | `ACCOUNT_reader` / пароль із 6.1 |
+| SSL | `require` |
+
+Що в базі лишається зашифрованим і нечитабельним навіть для вас у клієнті: токени SendPulse та
+ключ Gemini (ключ розшифрування лежить лише на сервері в `data/secrets`). Паролі користувачів зберігаються
+як bcrypt-хеші. Токени YouTube взагалі зберігаються не в базі, а у файлах.
+
+**Бекапи** після переїзду: `backup.sh` (і крок 2 у `deploy.sh`) кладе в архів `postgres.sql.gz`.
+Деплой зупиниться, якщо дамп порожній. `restore.sh` відновлює файли, а базу автоматично не
+перезаписує: він друкує команду для відновлення в порожню базу.
 
 ## Крок 7. Створити сайт у панелі
 
@@ -216,13 +244,8 @@ nano ~/videoitk/app/.env
    bash ~/videoitk/app/deploy/alwaysdata/restore.sh ~/videoitk-data.tar.gz
    rm ~/videoitk-data.tar.gz
    ```
-4. **Лише якщо обрали PostgreSQL (крок 6)**, перелийте записи з SQLite у Postgres (там же, на сервері):
-   ```bash
-   cd ~/videoitk/app/backend
-   .venv/bin/python -m app.cli copy-from-sqlite --source ~/videoitk/data/videoitk.db
-   bash ~/videoitk/app/deploy/alwaysdata/restart.sh
-   ```
-   Має показати кількість записів по таблицях і `✅ Дані скопійовано`.
+4. **Лише якщо обрали PostgreSQL (крок 6)**: `bash ~/videoitk/app/deploy/alwaysdata/migrate-to-postgres.sh`
+   (див. 6.2), потім Restart сайту в панелі.
 5. `exit`.
 
 Після переносу працюйте **лише на сайті**: локальна база більше не синхронізується.
