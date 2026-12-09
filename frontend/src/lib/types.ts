@@ -66,11 +66,15 @@ export interface CalendarSyncPreviewItem {
   thumbnail_id: number | null;
   color: string;
   match_method: 'alias' | 'existing_slot' | 'ai' | 'heuristic';
-  action: 'create' | 'update' | 'replace' | 'skip';
+  action: 'create' | 'update' | 'replace' | 'skip' | 'moved_once';
   existing_slot_id: number | null;
   conflict_course_name: string | null;
   /** Applying would change nothing (identical slot already exists / saved as ignored). Hidden by default. */
   unchanged: boolean;
+  /** One-off moved occurrence of a recurring lesson: never added to the weekly grid. */
+  is_moved_once: boolean;
+  original_school_day_of_week: string;
+  original_school_start_time: string;
 }
 
 export interface CalendarSyncPreviewResponse {

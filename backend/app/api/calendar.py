@@ -88,6 +88,8 @@ class SyncApplyItem(BaseModel):
     duration_minutes: int = Field(default=50, ge=10, le=360)
     is_ignored: bool = False
     include_in_schedule: bool = True
+    # A one-off moved occurrence: saves the alias but never becomes a weekly slot
+    is_moved_once: bool = False
     course_name: str = Field(default="", max_length=255)
     lms_course_id: str = Field(default="", max_length=64)
     thumbnail_id: Optional[int] = None

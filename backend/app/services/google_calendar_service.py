@@ -322,6 +322,12 @@ def fetch_calendar_events(
         dur_mins = int(round((end_dt - start_dt).total_seconds() / 60.0))
         dur_mins = max(15, min(360, dur_mins))
 
+        # For an instance of a recurring series Google reports where it was originally scheduled;
+        # a different actual start means a one-off move (it must not become a permanent weekly slot).
+        orig_info = item.get("originalStartTime") or {}
+        original_start_dt = _parse_gcal_datetime(orig_info["dateTime"]) if orig_info.get("dateTime") else None
+        is_moved_once = bool(item.get("recurringEventId") and original_start_dt and original_start_dt != start_dt)
+
         ev_id = str(item.get("id") or "")
         series_id = str(item.get("recurringEventId") or ev_id)
         creator_email = str((item.get("creator") or {}).get("email") or "")
@@ -336,6 +342,8 @@ def fetch_calendar_events(
                 "alias_key": normalize_alias_key(summary),
                 "start_dt": start_dt,
                 "end_dt": end_dt,
+                "original_start_dt": original_start_dt if is_moved_once else start_dt,
+                "is_moved_once": is_moved_once,
                 "duration_minutes": dur_mins,
                 "creator_email": creator_email,
                 "organizer_email": organizer_email,
@@ -402,6 +410,53 @@ def calendar_series_end_reason(
     if end_dt and end_dt < from_dt:
         return "Разова подія вже минула, повторень у Google Calendar немає"
     return None
+
+
+DAY_SHORT_UK = {
+    "Monday": "Пн", "Tuesday": "Вт", "Wednesday": "Ср", "Thursday": "Чт",
+    "Friday": "Пт", "Saturday": "Сб", "Sunday": "Нд",
+}
+
+
+def calendar_series_regular_times(
+    creds: Credentials,
+    calendar_id: str,
+    series_id: str,
+    from_dt: datetime,
+    school_tz: Any,
+    weeks: int = 4,
+) -> Optional[set[Tuple[str, str]]]:
+    """
+    Regular (school-time) weekday+time slots of a recurring series over the next `weeks` weeks, taken from each
+    occurrence's ORIGINAL start, cancelled occurrences included (so a one-off cancellation or move never hides
+    a regular time). None if Google could not be asked.
+    """
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    utc = safe_zoneinfo("UTC")
+    try:
+        res = (
+            service.events()
+            .instances(
+                calendarId=calendar_id or "primary",
+                eventId=series_id,
+                timeMin=from_dt.astimezone(utc).isoformat(),
+                timeMax=(from_dt + timedelta(days=7 * weeks)).astimezone(utc).isoformat(),
+                showDeleted=True,
+                maxResults=100,
+            )
+            .execute()
+        )
+    except Exception:
+        logger.warning("Calendar regular-times check failed for %s", series_id, exc_info=True)
+        return None
+    times: set[Tuple[str, str]] = set()
+    for inst in res.get("items") or []:
+        info = inst.get("originalStartTime") or inst.get("start") or {}
+        dt = _parse_gcal_datetime(str(info.get("dateTime") or ""))
+        if dt:
+            local = dt.astimezone(school_tz)
+            times.add((local.strftime("%A"), local.strftime("%H:%M")))
+    return times
 
 
 def _load_user_thumbnails_dicts(db: Session, user: User) -> List[Dict[str, Any]]:
@@ -529,9 +584,13 @@ def build_weekly_sync_preview(
 
         days_by_alias_key.setdefault(ev["alias_key"], []).append(s_day)
         disp_day, disp_hhmm = convert_weekly_slot_tz(s_day, s_hhmm, school_tz_name, teacher_tz_name)
+        orig_school = (ev.get("original_start_dt") or ev["start_dt"]).astimezone(school_tz)
         occurrences.append(
             {
                 **ev,
+                "is_moved_once": bool(ev.get("is_moved_once")),
+                "original_school_day_of_week": orig_school.strftime("%A"),
+                "original_school_start_time": orig_school.strftime("%H:%M"),
                 "school_day_of_week": s_day,
                 "school_start_time": s_hhmm,
                 "day_of_week": disp_day,
@@ -684,7 +743,11 @@ def build_weekly_sync_preview(
 
         action = "skip" if res_info["is_ignored"] else "create"
         conflict_course: Optional[str] = None
-        if not res_info["is_ignored"] and existing_at_time:
+        moved_once = bool(occ.get("is_moved_once"))
+        if moved_once and not res_info["is_ignored"]:
+            # One-off move: the weekly grid keeps the regular time; the upload matcher uses the live event.
+            action = "moved_once"
+        elif not res_info["is_ignored"] and existing_at_time:
             if existing_at_time.course_name == res_info["course_name"]:
                 action = "update"
             else:
@@ -695,6 +758,9 @@ def build_weekly_sync_preview(
         # or the event was saved as "ignore" earlier. The popup hides such rows by default.
         if res_info["is_ignored"]:
             unchanged = res_info["match_method"] == "alias"
+        elif moved_once:
+            # Nothing to do if the regular slot exists; otherwise show it so the teacher notices
+            unchanged = (occ["original_school_day_of_week"], occ["original_school_start_time"]) in slot_by_day_time
         else:
             unchanged = existing_at_time is not None and (
                 existing_at_time.course_name == res_info["course_name"]
@@ -729,6 +795,9 @@ def build_weekly_sync_preview(
                 "existing_slot_id": existing_at_time.id if existing_at_time else None,
                 "conflict_course_name": conflict_course,
                 "unchanged": unchanged,
+                "is_moved_once": moved_once,
+                "original_school_day_of_week": occ["original_school_day_of_week"],
+                "original_school_start_time": occ["original_school_start_time"],
             }
         )
 
@@ -742,11 +811,46 @@ def build_weekly_sync_preview(
     # Slots linked to a calendar series that has ended -> offer to delete them. Only slots that were synced
     # with the calendar (have a series id); manually created slots are never proposed.
     week_series_ids = {ev["series_id"] for ev in raw_events}
+    # Regular (originally scheduled) school times of each series seen this week
+    week_regular_times: Dict[str, set[Tuple[str, str]]] = {}
+    for occ in occurrences:
+        week_regular_times.setdefault(occ["series_id"], set()).add(
+            (occ["original_school_day_of_week"], occ["original_school_start_time"])
+        )
     removed_slots: List[Dict[str, Any]] = []
     end_reason_by_series: Dict[str, Optional[str]] = {}
+    regular_times_by_series: Dict[str, Optional[set[Tuple[str, str]]]] = {}
     for s in slots:
         sid = s.external_event_series_id
-        if not sid or sid in week_series_ids:
+        if not sid:
+            continue
+        slot_key = (s.day_of_week, time_to_hhmm(s.start_time))
+        if sid in week_series_ids:
+            if slot_key in week_regular_times.get(sid, set()):
+                continue
+            # The series runs this week but not at this slot's time (e.g. the slot was created from a one-off
+            # move). Confirm over the next weeks, cancelled occurrences included, before proposing anything.
+            if sid not in regular_times_by_series:
+                regular_times_by_series[sid] = calendar_series_regular_times(
+                    creds, user.google_calendar_id or "primary", sid, week_start, school_tz
+                )
+            regular = regular_times_by_series[sid]
+            if regular is None or slot_key in regular:
+                continue
+            when = ", ".join(
+                f"{DAY_SHORT_UK.get(d, d)} {t}"
+                for d, t in sorted(regular, key=lambda x: (DAYS_ORDER.index(x[0]) if x[0] in DAYS_ORDER else 9, x[1]))
+            )
+            removed_slots.append(
+                {
+                    "slot_id": s.id,
+                    "course_name": s.course_name,
+                    "school_day_of_week": s.day_of_week,
+                    "school_start_time": slot_key[1],
+                    "duration_minutes": s.duration_minutes,
+                    "reason": f"У Google Calendar цей урок іде {when or 'в інший час'}; слот, схоже, створено з разового перенесення",
+                }
+            )
             continue
         if sid not in end_reason_by_series:
             end_reason_by_series[sid] = calendar_series_end_reason(
@@ -893,7 +997,7 @@ def apply_calendar_sync(
                 if is_ignored:
                     ignored_count += 1
 
-        if not include_slot or not cname:
+        if not include_slot or not cname or item.get("is_moved_once"):
             continue
 
         s_day = str(item.get("school_day_of_week") or "")

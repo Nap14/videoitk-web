@@ -72,7 +72,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
       setRows(
         (items || []).map((it) => ({
           ...it,
-          include_in_schedule: !it.is_ignored,
+          include_in_schedule: !it.is_ignored && !it.is_moved_once,
         }))
       );
     } catch (err) {
@@ -142,6 +142,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
             duration_minutes: r.duration_minutes,
             is_ignored: r.is_ignored,
             include_in_schedule: r.include_in_schedule,
+            is_moved_once: r.is_moved_once,
             course_name: r.course_name.trim(),
             lms_course_id: r.lms_course_id.trim(),
             thumbnail_id: r.thumbnail_id,
@@ -411,7 +412,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                             )}
                           </button>
 
-                          {!row.is_ignored && (
+                          {!row.is_ignored && !row.is_moved_once && (
                             <label className="flex items-center gap-1.5 text-[10px] text-slate-400 cursor-pointer">
                               <input
                                 type="checkbox"
@@ -433,6 +434,16 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                         <div className="text-[11px] text-slate-400">
                           {row.duration_minutes} хв · {row.event_date.slice(0, 5)}
                         </div>
+                        {!row.is_ignored && row.is_moved_once && (
+                          <div
+                            className="mt-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300"
+                            title="Разове перенесення: у постійну сітку не додається, запис зіставиться з подією календаря"
+                          >
+                            разово, зазвичай{' '}
+                            {DAY_LABELS_UK[row.original_school_day_of_week] || row.original_school_day_of_week}{' '}
+                            {row.original_school_start_time}
+                          </div>
+                        )}
                         {!row.is_ignored && row.conflict_course_name && (
                           <div
                             className="mt-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300"
