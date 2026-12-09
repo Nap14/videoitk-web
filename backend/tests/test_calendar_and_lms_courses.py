@@ -252,6 +252,10 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
     assert personal_item["is_ignored"] is True
     assert lesson_item["unchanged"] is False and personal_item["unchanged"] is False
 
+    # Red badge on the Schedule page: both events are new
+    monkeypatch.setattr("app.api.calendar.get_valid_calendar_credentials", lambda user: object())
+    assert client.get("/api/calendar/pending", headers=hdr).json() == {"pending": 2}
+
     # Teacher sets LMS ID 10101 and applies sync -> saves both ScheduleSlot and CourseAliases
     lesson_item["lms_course_id"] = "10101"
     r_apply = client.post(
@@ -280,6 +284,7 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
         lesson_item["raw_title"]: True,
         personal_item["raw_title"]: True,
     }
+    assert client.get("/api/calendar/pending", headers=hdr).json() == {"pending": 0}
 
     # Now simulate a ONE-OFF RESCHEDULED lesson on Friday 16:00 (not in weekly schedule_slots!)
     fri_date = monday + timedelta(days=4)
@@ -344,3 +349,8 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
     # Ignored personal event is NOT matched!
     thu_res = prev_by_folder[thu_folder]
     assert thu_res["status"] == "unmatched"
+
+
+def test_calendar_pending_is_zero_without_connected_calendar(client, make_user) -> None:
+    hdr = make_user(role="teacher")
+    assert client.get("/api/calendar/pending", headers=hdr).json() == {"pending": 0}

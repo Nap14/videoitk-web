@@ -57,6 +57,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
     defaultTime?: string;
   } | null>(null);
   const [showCalendarSync, setShowCalendarSync] = useState(false);
+  // Events of the current week that are new or changed in Google Calendar (red badge on the sync button)
+  const [calendarPending, setCalendarPending] = useState(0);
   const [showAliases, setShowAliases] = useState(false);
   const [message, setMessage] = useState('');
   const [draggingSlotId, setDraggingSlotId] = useState<number | null>(null);
@@ -83,6 +85,24 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTimezone]);
+
+  const loadCalendarPending = async () => {
+    if (!calendarStatus?.connected) {
+      setCalendarPending(0);
+      return;
+    }
+    try {
+      const res = await apiFetch<{ pending: number }>('/api/calendar/pending');
+      setCalendarPending(res.pending || 0);
+    } catch {
+      setCalendarPending(0);
+    }
+  };
+
+  useEffect(() => {
+    void loadCalendarPending();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendarStatus?.connected]);
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -193,13 +213,23 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                 onNavigateSettings();
               }
             }}
-            className="inline-flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+            className="relative inline-flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
             title={
               calendarStatus?.connected
-                ? `Підключено календар: ${calendarStatus.calendar_name || 'Основний'}`
+                ? calendarPending > 0
+                  ? `У календарі є нові або змінені події цього тижня: ${calendarPending}`
+                  : `Підключено календар: ${calendarStatus.calendar_name || 'Основний'}`
                 : 'Перейти в Налаштування для підключення Google Calendar'
             }
           >
+            {calendarStatus?.connected && calendarPending > 0 && (
+              <span
+                className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-slate-950"
+                aria-label={`Несинхронізованих подій: ${calendarPending}`}
+              >
+                {calendarPending > 9 ? '9+' : calendarPending}
+              </span>
+            )}
             <RefreshCw className="h-3.5 w-3.5 text-indigo-300" />
             {calendarStatus?.connected ? 'Синхронізувати з Календарем' : 'Підключити Google Calendar'}
           </button>
@@ -424,6 +454,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
             setShowCalendarSync(false);
             setMessage(summaryMsg);
             await loadData();
+            await loadCalendarPending();
           }}
         />
       )}

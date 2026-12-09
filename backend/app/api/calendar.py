@@ -298,6 +298,25 @@ def calendar_sync_preview_endpoint(
         raise HTTPException(status_code=502, detail=f"Помилка отримання подій із Google Calendar: {exc}")
 
 
+@router.get("/pending")
+def calendar_pending_endpoint(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    How many events of the current week the sync popup would show (i.e. not "unchanged").
+    Drives the red badge on the Schedule page. No Gemini call; any failure just means "no badge".
+    """
+    if get_valid_calendar_credentials(user) is None:
+        return {"pending": 0}
+    try:
+        preview = build_weekly_sync_preview(db, user, week_offset=0, use_ai=False)
+    except Exception:
+        logger.warning("Calendar pending check failed", exc_info=True)
+        return {"pending": 0}
+    return {"pending": sum(1 for it in preview.get("items", []) if not it.get("unchanged"))}
+
+
 @router.post("/sync-apply")
 def calendar_sync_apply_endpoint(
     req: SyncApplyRequest,
