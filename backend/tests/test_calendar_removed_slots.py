@@ -136,3 +136,9 @@ def test_preview_proposes_and_apply_deletes_only_ended_synced_slots(client, make
     assert left == ["Alive/Python/Т", "Manual/Slot/Т"]
     assert client.get("/api/calendar/pending", headers=hdr).json() == {"pending": 0}
 
+    # The old "wipe the whole schedule" flag is gone: an old/forged request must not delete anything
+    r = client.post("/api/calendar/sync-apply", headers=hdr, json={"items": [], "replace_entire_schedule": True})
+    assert r.status_code == 200 and r.json()["slots_deleted"] == 0
+    with SessionLocal() as db:
+        assert db.query(ScheduleSlot).filter(ScheduleSlot.user_id == uid).count() == 2
+

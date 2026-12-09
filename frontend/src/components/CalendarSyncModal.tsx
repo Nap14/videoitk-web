@@ -53,7 +53,6 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   );
   const [rows, setRows] = useState<EditableSyncRow[]>([]);
   const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
-  const [replaceEntireSchedule, setReplaceEntireSchedule] = useState(false);
   const [showUnchanged, setShowUnchanged] = useState(false);
   // Slots whose calendar series has ended; `remove` = the teacher agrees to delete it on apply
   const [removedSlots, setRemovedSlots] = useState<(CalendarRemovedSlot & { remove: boolean })[]>([]);
@@ -134,7 +133,6 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
       }>('/api/calendar/sync-apply', {
         method: 'POST',
         body: JSON.stringify({
-          replace_entire_schedule: replaceEntireSchedule,
           delete_slot_ids: removedSlots.filter((s) => s.remove).map((s) => s.slot_id),
           items: rows.map((r) => ({
             raw_title: r.raw_title,
@@ -191,8 +189,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
     }
   };
 
-  // Unchanged rows stay in `rows` and are still sent on apply (a no-op for them), so hiding them can never
-  // drop a slot, even with "replace entire schedule". They are only hidden from the table.
+  // Unchanged rows stay in `rows` and are still sent on apply (a no-op for them); they are only hidden.
   const unchangedCount = rows.filter((r) => r.unchanged).length;
   const deleteCount = removedSlots.filter((s) => s.remove).length;
   const activeLessonCount = rows.filter((r) => !r.is_ignored && r.include_in_schedule && !r.unchanged).length;
@@ -587,17 +584,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 px-6 py-4">
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={replaceEntireSchedule}
-              onChange={(e) => setReplaceEntireSchedule(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-950 text-indigo-500"
-            />
-            Очистити старі слоти розкладу, яких немає на цьому тижні
-          </label>
-
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-800 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <button
               type="button"

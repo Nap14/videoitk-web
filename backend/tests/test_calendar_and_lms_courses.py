@@ -262,7 +262,6 @@ def test_calendar_sync_preview_apply_and_rescheduled_upload_matching(client, mak
         "/api/calendar/sync-apply",
         headers=hdr,
         json={
-            "replace_entire_schedule": False,
             "items": [
                 {**lesson_item, "include_in_schedule": True},
                 {**personal_item, "include_in_schedule": False},

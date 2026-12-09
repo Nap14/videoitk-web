@@ -832,7 +832,6 @@ def apply_calendar_sync(
     db: Session,
     user: User,
     items: Sequence[Dict[str, Any]],
-    replace_entire_schedule: bool = False,
     delete_slot_ids: Sequence[int] = (),
 ) -> Dict[str, int]:
     valid_thumb_ids = {
@@ -843,12 +842,8 @@ def apply_calendar_sync(
     }
     school_tz = settings.SCHOOL_TIMEZONE
 
-    if replace_entire_schedule:
-        db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
-        db.flush()
-
     slots_deleted = 0
-    if delete_slot_ids and not replace_entire_schedule:
+    if delete_slot_ids:
         slots_deleted = (
             db.query(ScheduleSlot)
             .filter(

@@ -95,7 +95,6 @@ class SyncApplyItem(BaseModel):
 
 
 class SyncApplyRequest(BaseModel):
-    replace_entire_schedule: bool = False
     items: List[SyncApplyItem]
     # Slots whose calendar series has ended (from preview "removed_slots") that the teacher chose to delete
     delete_slot_ids: List[int] = Field(default_factory=list)
@@ -331,7 +330,6 @@ def calendar_sync_apply_endpoint(
         db=db,
         user=user,
         items=raw_items,
-        replace_entire_schedule=req.replace_entire_schedule,
         delete_slot_ids=req.delete_slot_ids,
     )
     return summary
