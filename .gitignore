@@ -19,6 +19,7 @@ frontend/dist/
 
 # Runtime data & secrets
 .env
+.env.bak*
 backend/data/
 !backend/data/.gitkeep
 *client_secret*.json
