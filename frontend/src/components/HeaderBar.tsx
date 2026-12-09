@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Calendar,
   CheckCircle2,
   Clock,
@@ -29,7 +30,7 @@ import {
 import type { LmsHealth, UserProfile } from '../lib/types';
 import { LmsBookmarkletHelp } from './LmsBookmarkletHelp';
 
-export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings';
+export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings' | 'stats';
 
 interface HeaderBarProps {
   user: UserProfile;
@@ -126,6 +127,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     { id: 'thumbnails', label: 'Обкладинки', icon: <ImageIcon className="h-4 w-4 shrink-0" /> },
     { id: 'history', label: 'Історія', icon: <History className="h-4 w-4 shrink-0" /> },
     { id: 'settings', label: 'Налаштування', icon: <SettingsIcon className="h-4 w-4 shrink-0" /> },
+    ...(user.is_superadmin
+      ? [{ id: 'stats' as const, label: 'Статистика', icon: <BarChart3 className="h-4 w-4 shrink-0" /> }]
+      : []),
   ];
 
   return (

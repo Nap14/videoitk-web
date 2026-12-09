@@ -8,7 +8,8 @@ from typing import Callable, Dict, Iterator
 # Point DATA_DIR / DATABASE_URL to a clean temp dir BEFORE importing the app.
 _TMP_DIR = tempfile.mkdtemp(prefix="videoitk_test_")
 os.environ["DATA_DIR"] = _TMP_DIR
-os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP_DIR) / 'test.db'}"
+# TEST_DATABASE_URL=postgresql+psycopg2://... runs the suite on an (empty, throwaway) Postgres DB
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{Path(_TMP_DIR) / 'test.db'}"
 os.environ.pop("JWT_SECRET", None)
 os.environ.pop("SECRET_ENCRYPTION_KEY", None)
 os.environ.pop("PUBLIC_BASE_URL", None)
