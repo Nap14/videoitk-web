@@ -77,6 +77,8 @@ else
   git -C "$APP" fetch -q origin "$BRANCH"
   git -C "$APP" reset -q --hard "origin/$BRANCH"
 fi
+# Local-only parts of the repo are not checked out on the server (e2e tests run on the Mac)
+git -C "$APP" sparse-checkout set --no-cone '/*' '!/e2e/'
 bash "$APP/deploy/alwaysdata/server-setup.sh"
 REMOTE
 

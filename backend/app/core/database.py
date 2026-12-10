@@ -75,11 +75,22 @@ def run_migrations() -> None:
         command.stamp(cfg, BASELINE_REVISION)
 
     command.upgrade(cfg, "head")
+    _ensure_school_settings_row()
 
     _reencrypt_user_lms_tokens()
     n = reencrypt_secret_files()
     if n:
         logger.info("Re-encrypted %d secret file(s) with the current SECRET_ENCRYPTION_KEY", n)
+
+
+def _ensure_school_settings_row() -> None:
+    """The single school_settings row is created here, at startup (one process), and not lazily by the
+    first requests: on a fresh database several parallel requests raced to insert it and all but one
+    failed with a UNIQUE error (500 on login)."""
+    from app.services.lms_service import get_school_settings
+
+    with SessionLocal() as db:
+        get_school_settings(db)
 
 
 def _reencrypt_user_lms_tokens() -> None:

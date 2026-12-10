@@ -1,0 +1,14 @@
+{
+  "name": "videoitk-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Playwright e2e tests for VideoITK (local only, not deployed)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.10.0",
+    "typescript": "~5.7.2"
+  }
+}

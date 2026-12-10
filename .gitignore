@@ -30,3 +30,9 @@ token.json
 
 # local PostgreSQL address with password (deploy/alwaysdata/try-postgres-locally.sh)
 .videoitk-pg.env
+
+# Playwright e2e (own package in e2e/)
+e2e/node_modules/
+e2e/.data/
+e2e/test-results/
+e2e/playwright-report/
