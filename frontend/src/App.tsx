@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HeaderBar, type NavTabKey } from './components/HeaderBar';
 import { LmsTokenImportDialog } from './components/LmsTokenImportDialog';
+import { PreviewBanner } from './components/PreviewBanner';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import {
   clearPendingLmsToken,
@@ -8,6 +9,7 @@ import {
   popPendingLmsToken,
   stashPendingLmsToken,
 } from './lib/lmsBookmarklet';
+import { exitPreview, PREVIEW_CHANGED_EVENT, type PreviewStart } from './lib/preview/mode';
 import type { CalendarStatus, LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -17,7 +19,8 @@ import { StatsPage } from './pages/StatsPage';
 import { ThumbnailsPage } from './pages/ThumbnailsPage';
 import { UploadPage } from './pages/UploadPage';
 
-export const App: React.FC = () => {
+export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) => {
+  const inPreview = preview === 'on';
   const [user, setUser] = useState<UserProfile | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTabKey>(() => {
@@ -30,6 +33,12 @@ export const App: React.FC = () => {
   const [importedLmsToken, setImportedLmsToken] = useState<string | null>(null);
 
   useEffect(() => {
+    // Preview never accepts a real token: drop any #lms_token without keeping it
+    if (inPreview) {
+      consumeLmsTokenFromHash();
+      clearPendingLmsToken();
+      return;
+    }
     const capture = () => {
       const tok = consumeLmsTokenFromHash();
       if (tok) {
@@ -41,14 +50,14 @@ export const App: React.FC = () => {
     // The bookmarklet reuses an already open VideoITK tab: then only the #hash changes, no reload
     window.addEventListener('hashchange', capture);
     return () => window.removeEventListener('hashchange', capture);
-  }, []);
+  }, [inPreview]);
 
   useEffect(() => {
-    if (user && !importedLmsToken) {
+    if (user && !importedLmsToken && !inPreview) {
       const pending = popPendingLmsToken();
       if (pending) setImportedLmsToken(pending);
     }
-  }, [user, importedLmsToken]);
+  }, [user, importedLmsToken, inPreview]);
 
   // Result of the Google OAuth redirect (?youtube=... or ?calendar=...): tell the user, then clean the URL
   useEffect(() => {
@@ -84,9 +93,21 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Preview: the demo user comes from the in-browser fake API; the token switcher refreshes it
+  useEffect(() => {
+    if (!inPreview) return;
+    const load = async () => {
+      const res = await apiFetch<{ user: UserProfile }>('/api/auth/me');
+      setUser(res.user);
+      setActiveTimezone((prev) => prev || res.user.timezone);
+    };
+    window.addEventListener(PREVIEW_CHANGED_EVENT, load);
+    return () => window.removeEventListener(PREVIEW_CHANGED_EVENT, load);
+  }, [inPreview]);
+
   useEffect(() => {
     const tok = getStoredToken();
-    if (!tok) {
+    if (!tok && !inPreview) {
       setInitializing(false);
       return;
     }
@@ -96,7 +117,7 @@ export const App: React.FC = () => {
         setUser(res.user);
         setActiveTimezone(res.user.timezone || 'Europe/Kyiv');
       } catch {
-        setStoredToken(null);
+        if (!inPreview) setStoredToken(null);
       } finally {
         setInitializing(false);
       }
@@ -109,6 +130,10 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    if (inPreview) {
+      exitPreview(); // never touches a real session stored in this browser
+      return;
+    }
     clearPendingLmsToken();
     setStoredToken(null);
     setUser(null);
@@ -154,11 +179,17 @@ export const App: React.FC = () => {
   }
 
   if (!user) {
-    return <AuthPage onAuthenticated={handleAuthenticated} />;
+    return (
+      <AuthPage
+        onAuthenticated={handleAuthenticated}
+        notice={preview === 'invalid' ? 'Посилання для перегляду недійсне, скасоване або прострочене.' : undefined}
+      />
+    );
   }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
+      {inPreview && <PreviewBanner />}
       <HeaderBar
         user={user}
         activeTab={activeTab}

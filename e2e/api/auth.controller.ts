@@ -25,6 +25,16 @@ export class AuthController extends BaseController {
     return res.access_token;
   }
 
+  /** Preview link (reusable, opens the demo without an account). */
+  async createPreviewLink(): Promise<{ id: number; token: string }> {
+    const res = await this.json<{ token: string; invite: { id: number } }>('POST', '/api/auth/invites', { role: 'preview' });
+    return { id: res.invite.id, token: res.token };
+  }
+
+  async revokeInvite(id: number): Promise<void> {
+    await this.json('DELETE', `/api/auth/invites/${id}`);
+  }
+
   /** Single-use invite (admin/superadmin). Returns the raw token. */
   async createInvite(email: string): Promise<string> {
     return (await this.json<{ token: string }>('POST', '/api/auth/invites', { email })).token;

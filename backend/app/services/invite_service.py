@@ -27,6 +27,7 @@ def create_invite(
     created_by: User,
     email: Optional[str] = None,
     expires_in_days: Optional[int] = None,
+    role: str = "teacher",
 ) -> Tuple[Invite, str]:
     """Returns (invite, raw_token). The raw token is shown once and never stored."""
     raw = secrets.token_urlsafe(32)
@@ -34,7 +35,7 @@ def create_invite(
     inv = Invite(
         token_hash=_hash(raw),
         email=(email or "").strip().lower() or None,
-        role="teacher",
+        role=role,
         created_by_user_id=created_by.id,
         expires_at=datetime.now(timezone.utc) + timedelta(days=days),
     )
