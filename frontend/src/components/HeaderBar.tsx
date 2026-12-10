@@ -307,7 +307,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           lmsHealth={computedLms}
           initialSchoolId={user.lms_school_id}
           isAdmin={user.is_admin}
-          tokenPageUrl={user.lms_token_page_url}
           onClose={() => setShowLmsModal(false)}
           onSaved={(newHealth, schoolId) => {
             onUpdateLmsHealth(newHealth, schoolId);
@@ -465,10 +464,9 @@ const LmsTokenModal: React.FC<{
   lmsHealth: LmsHealth;
   initialSchoolId: string;
   isAdmin: boolean;
-  tokenPageUrl: string;
   onClose: () => void;
   onSaved: (health: LmsHealth, schoolId: string) => void;
-}> = ({ lmsHealth, initialSchoolId, isAdmin, tokenPageUrl, onClose, onSaved }) => {
+}> = ({ lmsHealth, initialSchoolId, isAdmin, onClose, onSaved }) => {
   const [schoolId, setSchoolId] = useState(initialSchoolId || lmsHealth.school_id || '');
   const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -646,7 +644,7 @@ const LmsTokenModal: React.FC<{
             </div>
           </div>
 
-          <LmsBookmarkletHelp defaultOpen={!localHealth.has_token} tokenPageUrl={tokenPageUrl} />
+          <LmsBookmarkletHelp defaultOpen={!localHealth.has_token} />
 
           {error && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">

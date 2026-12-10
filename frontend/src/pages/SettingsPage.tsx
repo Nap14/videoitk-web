@@ -42,9 +42,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 }) => {
   const [name, setName] = useState(user.name);
   const [schoolId, setSchoolId] = useState(user.lms_school_id);
-  const [tokenPageUrl, setTokenPageUrl] = useState(user.lms_token_page_url);
-  const [savingTokenPage, setSavingTokenPage] = useState(false);
-  const [tokenPageMsg, setTokenPageMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [lmsTokenInput, setLmsTokenInput] = useState('');
   const [showLmsToken, setShowLmsToken] = useState(false);
 
@@ -89,25 +86,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setErrMsg(err instanceof Error ? err.message : 'Помилка збереження профілю');
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const handleSaveTokenPage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingTokenPage(true);
-    setTokenPageMsg(null);
-    try {
-      const res = await apiFetch<{ lms_token_page_url: string; custom: boolean }>('/api/lms/token-page', {
-        method: 'PUT',
-        body: JSON.stringify({ url: tokenPageUrl.trim() }),
-      });
-      setTokenPageUrl(res.lms_token_page_url);
-      onUserUpdated({ ...user, lms_token_page_url: res.lms_token_page_url });
-      setTokenPageMsg({ ok: true, text: res.custom ? 'Збережено ✓' : 'Повернуто стандартну сторінку входу ✓' });
-    } catch (err) {
-      setTokenPageMsg({ ok: false, text: err instanceof Error ? err.message : 'Не вдалося зберегти' });
-    } finally {
-      setSavingTokenPage(false);
     }
   };
 
@@ -442,15 +420,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         {/* Card 2: SendPulse LMS Token */}
-        <section
-          aria-labelledby="settings-lms-title"
-          className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6"
-        >
+        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <div>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <KeyRound className="h-5 w-5 text-amber-400" />
-                <h2 id="settings-lms-title" className="text-lg font-bold text-white">Токен SendPulse LMS</h2>
+                <h2 className="text-lg font-bold text-white">Токен SendPulse LMS</h2>
               </div>
               <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${lmsBadgeClass}`}>
                 {user.lms_health.label}
@@ -489,7 +464,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </form>
             <div className="mt-3">
-              <LmsBookmarkletHelp tokenPageUrl={user.lms_token_page_url} />
+              <LmsBookmarkletHelp />
             </div>
           </div>
 
@@ -514,7 +489,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             )}
           </div>
-        </section>
+        </div>
 
         {/* Card 3: YouTube Channel Connection */}
         <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
@@ -753,39 +728,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     {savingSchoolId ? 'Збереження...' : 'Оновити School ID'}
                   </button>
                 </div>
-              </form>
-
-              {/* SendPulse page for the token round trip */}
-              <form onSubmit={handleSaveTokenPage} className="space-y-2 border-t border-slate-800 pt-4">
-                <label htmlFor="lms-token-page-url" className="block text-xs font-semibold text-slate-200">
-                  Сторінка SendPulse для оновлення токена
-                </label>
-                <p className="text-[11px] text-slate-400">
-                  Її відкриває кнопка «Отримати токен із SendPulse». Найзручніше вказати сторінку курсів школи: вона
-                  одразу робить запити, і токен знаходиться без додаткових кліків. Порожньо — стандартна сторінка входу.
-                </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input
-                    id="lms-token-page-url"
-                    type="url"
-                    value={tokenPageUrl}
-                    onChange={(e) => setTokenPageUrl(e.target.value)}
-                    placeholder="https://login.sendpulse.com/"
-                    className="min-w-[16rem] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingTokenPage}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {savingTokenPage ? 'Збереження...' : 'Зберегти сторінку'}
-                  </button>
-                </div>
-                {tokenPageMsg && (
-                  <div className={`text-[11px] ${tokenPageMsg.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
-                    {tokenPageMsg.text}
-                  </div>
-                )}
               </form>
 
               {/* Google OAuth client status (read-only: configured ONLY via .env on the server) */}

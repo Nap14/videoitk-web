@@ -25,7 +25,6 @@ from app.services.invite_service import create_invite, find_usable_invite, seria
 from app.services.lms_service import (
     clean_lms_token,
     get_effective_school_id,
-    get_lms_token_page_url,
     get_school_settings,
     inspect_lms_token,
 )
@@ -77,7 +76,6 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
         "is_superadmin": is_superadmin(user),
         "timezone": user.timezone,
         "lms_school_id": effective_school_id,
-        "lms_token_page_url": get_lms_token_page_url(db),
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
         "youtube": inspect_youtube_status(db, user),
         "calendar": inspect_calendar_status(user, db=db),

@@ -2,7 +2,6 @@ import { test as base, expect } from '@playwright/test';
 import { ApiApp } from '../api/api-app';
 import { SEED_SUPERADMIN } from '../config/env';
 import { App } from '../pages/app';
-import { FakeSendPulse } from './fake-sendpulse';
 import { newTeacher } from './factories';
 import { YoutubeMock } from './youtube-mock';
 import { ZoomFolders } from './zoom-folder';
@@ -27,13 +26,6 @@ interface Fixtures {
   asSuperadmin: App;
   zoomFolders: ZoomFolders;
   youtube: YoutubeMock;
-  /** SendPulse stub for every SendPulse page in this browser context. */
-  sendPulse: FakeSendPulse;
-  /**
-   * Changes the school's SendPulse token page for this test and puts the default back afterwards.
-   * School settings are shared by all tests: others must not rely on the exact value.
-   */
-  setSchoolTokenPage: (url: string) => Promise<void>;
 }
 
 export const test = base.extend<Fixtures>({
@@ -65,21 +57,6 @@ export const test = base.extend<Fixtures>({
     const folders = new ZoomFolders();
     await use(folders);
     folders.cleanup();
-  },
-
-  sendPulse: async ({ context }, use) => {
-    const fake = new FakeSendPulse(context);
-    await fake.install();
-    await use(fake);
-  },
-
-  setSchoolTokenPage: async ({ superadmin }, use) => {
-    let changed = false;
-    await use(async (url) => {
-      changed = true;
-      await superadmin.lms.setTokenPage(url);
-    });
-    if (changed) await superadmin.lms.setTokenPage('');
   },
 
   youtube: async ({ page }, use) => {

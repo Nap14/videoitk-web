@@ -1,7 +1,6 @@
 import type { APIRequestContext } from '@playwright/test';
 import { AdminController } from './admin.controller';
 import { AuthController, type Credentials, type NewUser } from './auth.controller';
-import { LmsController } from './lms.controller';
 import { ScheduleController } from './schedule.controller';
 
 /**
@@ -12,7 +11,6 @@ export class ApiApp {
   readonly auth: AuthController;
   readonly schedule: ScheduleController;
   readonly admin: AdminController;
-  readonly lms: LmsController;
 
   private constructor(
     request: APIRequestContext,
@@ -21,7 +19,6 @@ export class ApiApp {
     this.auth = new AuthController(request, token);
     this.schedule = new ScheduleController(request, token);
     this.admin = new AdminController(request, token);
-    this.lms = new LmsController(request, token);
   }
 
   static async signIn(request: APIRequestContext, creds: Credentials): Promise<ApiApp> {

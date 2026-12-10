@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -25,27 +24,6 @@ def get_school_settings(db: Session) -> SchoolSettings:
         db.commit()
         db.refresh(row)
     return row
-
-
-DEFAULT_LMS_TOKEN_PAGE_URL = "https://login.sendpulse.com/"
-# The token bookmarklet only works on SendPulse, so the page must be there (https, *.sendpulse.com/ua)
-_SENDPULSE_URL_RE = re.compile(r"^https://([a-z0-9-]+\.)*sendpulse\.(com|ua)(/[^\s]*)?$", re.IGNORECASE)
-
-
-def validate_lms_token_page_url(url: str) -> Optional[str]:
-    """Returns an error message, or None if the URL can be used ("" = default page)."""
-    url = (url or "").strip()
-    if not url:
-        return None
-    if len(url) > 512:
-        return "Адреса задовга (максимум 512 символів)"
-    if not _SENDPULSE_URL_RE.match(url):
-        return "Потрібна адреса SendPulse, що починається з https:// (наприклад https://login.sendpulse.com/...)"
-    return None
-
-
-def get_lms_token_page_url(db: Session) -> str:
-    return (get_school_settings(db).lms_token_page_url or "").strip() or DEFAULT_LMS_TOKEN_PAGE_URL
 
 
 def get_effective_school_id(db: Session, user: Optional[User] = None) -> str:

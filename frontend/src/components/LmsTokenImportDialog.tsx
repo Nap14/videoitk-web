@@ -35,16 +35,11 @@ export const LmsTokenImportDialog: React.FC<{
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="lms-token-import-title"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-    >
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
         <div className="mb-3 flex items-center gap-2.5">
           <KeyRound className="h-5 w-5 text-amber-400" />
-          <h3 id="lms-token-import-title" className="text-lg font-bold text-white">Токен із SendPulse</h3>
+          <h3 className="text-lg font-bold text-white">Токен із SendPulse</h3>
         </div>
 
         {!valid ? (
