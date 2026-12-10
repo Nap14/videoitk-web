@@ -1,57 +1,92 @@
-# VideoITK Web 🚀 (Кабінет викладача)
+# VideoITK Web
 
-Кросплатформна Web-версія автоматизації обробки записів Zoom → YouTube → SendPulse LMS, створена з фокусом на особистий кабінет кожного викладача.
+A web app for teachers at an online school: it takes Zoom lesson recordings, uploads them to YouTube
+and links them to the right lessons in the SendPulse LMS.
 
-## ✨ Можливості v1
+Each teacher works in a private account with their own schedule, LMS course IDs, cover images and upload history.
+The interface is in Ukrainian.
 
-* **Вхід викладачів за поштою (`Email + Пароль`)** — у кожного викладача повністю ізольований кабінет (свій розклад, свої ID курсів у LMS, власні обкладинки та історія завантажень).
-* **Живий годинник, дата та контроль часового поясу в шапці** — автоматично визначає часовий пояс комп'ютера, попереджає у разі розбіжності (наприклад, через VPN або подорож) і дозволяє **змінити пояс вручну** в один клік.
-* **Індикатор здоров'я SendPulse LMS токена (`🟢 Зелений / 🟡 Жовтий / 🔴 Червоний`)** — аналізує час життя JWT-токена та статус API. При кліку по індикатору одразу відкривається вікно швидкої заміни токена.
-* **Персональна галерея обкладинок** — drag-and-drop завантаження власних зображень із автоматичним стисненням файлів понад **2 МБ** (ліміт YouTube API) без втрати якості.
-* **Пряме завантаження у YouTube (Resumable Upload) + розумний проксі-фолбек** — відео розбивається на чанки по 8 МБ, автоматично групуються частини одного уроку (`Ч1`, `Ч2`), створюються плейлисти та оновлюються кнопки `Відео 1 / Відео 2` у SendPulse LMS.
-* **Швидка міграція з десктопної версії** — імпорт вашого існуючого `schedule.json` та готового `token.json` в один клік.
+## Features
 
----
+- **Invite-only accounts.** There is no open sign-up: an admin sends an invite link.
+  Invite types:
+  - **teacher**: a regular account;
+  - **admin**: manages the school's settings and invites;
+  - **preview**: a reusable link that opens a demo without signing in.
+- **Preview mode.** A preview link opens the full interface with random demo data, running entirely in the browser.
+  Nothing is saved and nothing is sent to the server, YouTube or the LMS.
+- **Weekly schedule** in the school's time zone, shown in the teacher's own time zone.
+  A clock in the header warns when the computer's time zone differs.
+- **Zoom folder matching.** Pick a folder of Zoom recordings, and each video is matched to its lesson
+  by the recording time. Parts of one lesson are grouped (Ч1, Ч2).
+- **YouTube upload.** Resumable upload straight from the browser in 8 MB chunks, with playlists and retries.
+- **SendPulse LMS sync.** After an upload, the lesson's video buttons in the LMS are updated.
+  A header indicator shows whether the LMS token is valid, expiring or expired.
+- **Cover gallery.** Drag-and-drop thumbnails, automatically compressed under YouTube's 2 MB limit.
+- **Google Calendar sync** (behind a feature flag) to keep the schedule in step with the school calendar.
+- **History and stats.** Upload history with CSV export, and usage stats for the superadmin.
 
-## 🐳 Швидкий запуск через Docker (будь-яка ОС або VPS)
+## Stack
 
-1. Скопіюйте приклад змінних середовища:
-   ```bash
-   cp .env.example .env
-   ```
-2. Запустіть проєкт однією командою:
-   ```bash
-   docker compose up -d --build
-   ```
-3. Відкрийте у браузері: **http://localhost:8080**
+- **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic. PostgreSQL in production, SQLite for local development.
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS.
+- **Tests:** pytest for the backend, Playwright for end-to-end tests (in `e2e/`).
 
-*(Усі дані бази SQLite та завантажені обкладинки викладачів надійно зберігаються у Docker volume `videoitk_data` і не зникають при оновленні контейнерів).*
+## Running locally
 
----
+The quickest way is the bundled script, which creates the virtualenv and installs dependencies on first run:
 
-## 💻 Локальний запуск для розробки (без Docker)
-
-### 1. Бекенд (`FastAPI`)
 ```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+./start_local.sh
 ```
 
-### 2. Фронтенд (`React + Vite`)
+The app opens at http://localhost:5173 (API at http://localhost:8000).
+Without a `.env` file, the backend uses SQLite in `backend/data` and generates its secret keys on first start.
+
+Or start each part by hand:
+
 ```bash
+# backend
+cd backend
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --reload --port 8000
+
+# frontend, in another terminal
 cd frontend
 npm install
 npm run dev
 ```
-Після цього інтерфейс буде доступний на **http://localhost:5173**.
 
----
+## Running with Docker
 
-## 🔑 Підключення YouTube API
+```bash
+cp .env.example .env   # then fill in the values
+docker compose up -d --build
+```
 
-У вкладці **«Налаштування»**:
-1. Впишіть `GOOGLE_CLIENT_ID` і `GOOGLE_CLIENT_SECRET` (OAuth-клієнт типу «Web application» з [Google Cloud Console](https://console.cloud.google.com/)) у `.env` на сервері й перезапустіть застосунок. Через сайт ці ключі не змінюються.
-2. Натисніть **«Авторизувати YouTube у браузері»** *(для Web OAuth додайте у Google Cloud Console Redirect URI: `https://ваш-домен/api/youtube/oauth/callback` та ваш домен у **Authorized JavaScript origins** для прямого браузерного аплоаду)* — **або** просто натисніть **«Імпортувати готовий `token.json`»** зі старої десктопної програми!
+The app is served at http://localhost:8080, with PostgreSQL in its own container.
+
+## Configuration
+
+All settings come from environment variables; see `.env.example` for the full list.
+To connect YouTube and Google Calendar, create an OAuth client of type "Web application" in the
+[Google Cloud Console](https://console.cloud.google.com/). Then:
+
+- put its ID and secret in `.env` (they cannot be changed from the website);
+- add `https://<your-domain>/api/youtube/oauth/callback` as an authorized redirect URI;
+- add your domain as an authorized JavaScript origin.
+
+## Tests
+
+```bash
+cd backend && .venv/bin/python -m pytest      # backend
+cd e2e && npm install && npm test             # end-to-end, see e2e/README.md
+```
+
+## Deployment
+
+Deployment guides are in `deploy/`:
+
+- `deploy/alwaysdata` covers shared hosting;
+- `deploy/gcp` covers a VPS with Docker and Caddy.
