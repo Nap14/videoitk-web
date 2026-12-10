@@ -880,6 +880,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
 
               <input
                 ref={fallbackInputRef}
+                aria-label="Папка Zoom"
                 type="file"
                 multiple
                 onChange={handleFallbackInput}
@@ -1181,6 +1182,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                         {courses.length > 0 && !row.manualCourseMode ? (
                           <div className="flex items-center gap-1.5">
                             <select
+                              aria-label="Курс"
                               disabled={running}
                               value={row.course_name}
                               onChange={(e) => {
@@ -1216,6 +1218,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                         ) : (
                           <div className="flex items-center gap-1.5">
                             <input
+                              aria-label="Назва курсу"
                               type="text"
                               disabled={running}
                               value={row.course_name}

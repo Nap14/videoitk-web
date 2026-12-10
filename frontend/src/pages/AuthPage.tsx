@@ -110,12 +110,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor="auth-name" className="mb-1 block text-xs font-medium text-slate-300">
                 Ваше ім&apos;я та прізвище
               </label>
               <div className="relative">
                 <UserIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input
+                  id="auth-name"
                   type="text"
                   required
                   value={name}
@@ -128,12 +129,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
+            <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-slate-300">
               Робоча / особиста пошта (Email)
             </label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
+                id="auth-email"
                 type="email"
                 required
                 value={email}
@@ -146,10 +148,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Пароль</label>
+            <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-slate-300">Пароль</label>
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
+                id="auth-password"
                 type="password"
                 required
                 minLength={mode === 'register' ? 8 : undefined}

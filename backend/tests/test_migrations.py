@@ -87,3 +87,12 @@ def test_upgrade_tolerates_invites_table_created_by_create_all(tmp_path) -> None
     tables_after = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "course_aliases" not in tables_after
     con.close()
+
+
+def test_school_settings_row_exists_after_startup(client) -> None:
+    """Created once at startup, so parallel first requests can't race to insert it."""
+    from app.core.database import SessionLocal
+    from app.models.entities import SchoolSettings
+
+    with SessionLocal() as db:
+        assert db.query(SchoolSettings).filter(SchoolSettings.id == 1).count() == 1
