@@ -55,11 +55,39 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(unclear('bash -c "git merge feat/x"'))
         self.assertTrue(unclear("eval 'git merge feat/x'"))
 
+    def test_shell_keywords_paths_and_wrappers(self):
+        self.assertEqual(refs("if true; then git merge feat/x; fi"), ["feat/x"])
+        self.assertEqual(refs("{ git merge feat/x; }"), ["feat/x"])
+        self.assertEqual(refs("! git merge feat/x"), ["feat/x"])
+        self.assertEqual(refs("/usr/bin/git merge feat/x"), ["feat/x"])
+        self.assertTrue(unclear("env -i git merge feat/x"))
+        self.assertTrue(unclear("sudo -u me git merge feat/x"))
+        self.assertTrue(unclear("xargs git merge <<< feat/x"))
+        self.assertTrue(unclear("echo `git merge feat/x`"))
+        self.assertTrue(unclear('x="git merge feat/x"; eval $x'))
+
+    def test_gpg_sign_does_not_swallow_the_ref(self):
+        self.assertEqual(refs("git merge --gpg-sign feat/x"), ["feat/x"])
+        self.assertEqual(refs("git merge --gpg-sign=KEY feat/x"), ["feat/x"])
+
+    def test_backslash_newline_continues_the_command(self):
+        self.assertEqual(refs("git merge \\\nfeat/x"), ["feat/x"])
+        self.assertEqual(refs("git merge feat/x\\\n"), ["feat/x"])
+
+    def test_heredoc_body_is_data(self):
+        script = "python3 - <<'EOF'\nprint('bash -c \"git merge feat/x\"')\nEOF\necho done"
+        self.assertFalse(unclear(script))
+        self.assertEqual(refs("cat > f.txt <<EOF\ngit merge feat/x\nEOF\ngit merge feat/y"), ["feat/y"])
+
     def test_text_that_only_mentions_a_merge_is_ignored(self):
         self.assertFalse(unclear('git commit -m "git merge feat/x later"'))
         self.assertEqual(refs('echo "git merge feat/x"'), [])
         self.assertFalse(unclear('gh pr create --body "then git merge feat/x"'))
         self.assertEqual(refs("grep -n merge file.txt"), [])
+        self.assertFalse(unclear("git merge-base --is-ancestor a main"))
+        self.assertFalse(unclear('git commit -m "merge hook fix" && echo "$(git rev-parse HEAD)"'))
+        self.assertTrue(unclear('echo "$(git merge feat/x)"'))
+        self.assertFalse(unclear("git log --oneline main..feat/x | grep merge"))
 
 
 if __name__ == "__main__":

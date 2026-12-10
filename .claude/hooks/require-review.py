@@ -26,7 +26,7 @@ ALWAYS_OK_REFS = {"main", "origin/main", "master", "origin/master", "HEAD"}
 CONTROL_FLAGS = {"--abort", "--continue", "--quit"}
 MERGE_FLAGS_WITH_VALUE = {
     "-m", "-F", "-s", "-X", "--message", "--file", "--strategy", "--strategy-option", "--into-name",
-    "--cleanup", "--gpg-sign",
+    "--cleanup",  # not --gpg-sign: its key id is attached with `=`
 }
 GIT_GLOBAL_FLAGS_WITH_VALUE = {
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path",
@@ -36,7 +36,24 @@ DYNAMIC = re.compile(r"[$`]")
 HIDDEN_MERGE = re.compile(r"\bgit\b.*\b(merge|pull)\b", re.S)
 SHELLS = {"bash", "sh", "zsh", "eval", "xargs"}  # run a string as a command
 PREFIXES = {"env", "sudo", "nohup", "time", "command", "exec"}  # run the words that follow
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")  # not <<< (here-string)
+
+
+def _strip_heredocs(command: str) -> str:
+    """Drops here-document bodies: they are data (a script, a file's text), not commands to parse."""
+    out, lines, i = [], command.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        for m in HEREDOC.finditer(line):
+            end = m.group(2)
+            while i < len(lines) and lines[i].strip() != end:
+                i += 1
+            i += 1  # the delimiter line
+    return "\n".join(out)
 
 
 @dataclass
@@ -52,7 +69,9 @@ class Parsed:
 
 
 def _tokens(command: str) -> list[str]:
-    # Newlines separate commands like `;` does; inside quotes they only end up in the quoted token
+    # Newlines separate commands like `;` does; inside quotes they only end up in the quoted token.
+    # A backslash-newline continues the line.
+    command = command.replace("\\\n", "")
     lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     return list(lexer)
@@ -86,21 +105,33 @@ def _positional(args: list[str], flags_with_value: set[str]) -> list[str]:
 
 def parse(command: str) -> Parsed:
     parsed = Parsed()
+    command = _strip_heredocs(command)
     try:
         tokens = _tokens(command)
     except ValueError:  # unbalanced quotes: Bash will refuse it anyway
         return parsed
 
+    # A merge inside a command substitution (backticks or $(...)) is not parsed: block it
+    substitutions = re.findall(r"`([^`]*)`", command) + re.findall(r"\$\(((?:[^()]|\([^()]*\))*)\)", command)
+    if any(HIDDEN_MERGE.search(s) for s in substitutions):
+        parsed.unclear.append("a git merge/pull inside a command substitution")
+
     for cmd in _commands(tokens):
-        while cmd and (cmd[0] in PREFIXES or ASSIGNMENT.match(cmd[0])):
+        while cmd and (cmd[0] in PREFIXES or cmd[0] in KEYWORDS or ASSIGNMENT.match(cmd[0])):
             cmd = cmd[1:]
         if not cmd:
             continue
-        # A merge inside a string run by a shell (bash -c "...", eval "...") cannot be checked
-        if cmd[0] in SHELLS and any(HIDDEN_MERGE.search(t) for t in cmd[1:]):
-            parsed.unclear.append("a git merge/pull inside a string run by a shell")
+        # A string run by a shell (bash -c "...", eval "...", eval $x) cannot be checked
+        if cmd[0] in SHELLS and (
+            any(HIDDEN_MERGE.search(t) for t in cmd[1:]) or any(DYNAMIC.search(t) for t in cmd[1:])
+        ):
+            parsed.unclear.append("a command run through a shell string or variable")
             continue
-        if cmd[0] != "git":
+        if Path(cmd[0]).name != "git":
+            # git as a later word (env -i git merge, sudo -u x git merge, xargs git merge): not parsed
+            words = [Path(t).name for t in cmd]
+            if "git" in words and {"merge", "pull"} & set(words[words.index("git"):]):
+                parsed.unclear.append(f"a git merge/pull started through {cmd[0]}")
             continue
         i, git_dir = 1, None
         while i < len(cmd) and cmd[i].startswith("-"):
