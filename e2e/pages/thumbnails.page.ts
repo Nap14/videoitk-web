@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
+import type { FilePayload } from '../fixtures/images';
 import { BasePage } from './base.page';
-
-export type ImageFile = { name: string; mimeType: string; buffer: Buffer };
 
 /** «Обкладинки»: YouTube cover images. */
 export class ThumbnailsPage extends BasePage {
@@ -21,7 +20,7 @@ export class ThumbnailsPage extends BasePage {
   }
 
   /** Opens the file picker with the keyboard only (Tab focus + Enter) and picks the files. */
-  async uploadWithKeyboard(files: ImageFile[]): Promise<void> {
+  async uploadWithKeyboard(files: FilePayload[]): Promise<void> {
     await this.uploadZone.focus();
     const chooser = this.page.waitForEvent('filechooser');
     await this.page.keyboard.press('Enter');

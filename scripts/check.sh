@@ -18,6 +18,12 @@ step() { # step <name> <command...>
   if "$@"; then echo "::: $name OK"; else echo "::: $name FAILED"; FAILED+=("$name"); fi
 }
 have() { command -v "$1" >/dev/null 2>&1; }
+# A step that cannot run: a warning locally, a failure in CI (GitHub sets CI=true), so a missing tool
+# never turns into a green build
+skipped() {
+  echo "::: $1 SKIPPED ($2)"
+  if [ "${CI:-}" = "true" ]; then FAILED+=("$1 (skipped in CI: $2)"); fi
+}
 
 backend() {
   cd "$ROOT/backend" || return 1
@@ -52,10 +58,11 @@ e2e-run() {
 
 devops() {
   cd "$ROOT" || return 1
+  step "devops: merge hook tests" python3 -m unittest discover -s .claude/hooks -q
   if have shellcheck; then
     step "devops: shellcheck" shellcheck -S warning deploy/*/*.sh e2e/start-backend.sh start_local.sh scripts/*.sh
   else
-    echo "::: devops: shellcheck SKIPPED (not installed: brew install shellcheck)"
+    skipped "devops: shellcheck" "not installed: brew install shellcheck"
   fi
   if have docker; then
     # syntax and interpolation only: placeholder values for the required variables, nothing printed
@@ -67,13 +74,14 @@ devops() {
         docker compose --env-file .env.example $(printf -- '-f %s ' $files) config -q
     done
   else
-    echo "::: devops: docker compose config SKIPPED (docker not installed)"
+    skipped "devops: docker compose config" "docker not installed"
   fi
 }
 
 for p in "${PARTS[@]}"; do
   case "$p" in
-    backend|frontend|e2e|e2e-run|devops) "$p" ;;
+    # a part returns non-zero only when it could not start (cd failed); its steps record their own result
+    backend|frontend|e2e|e2e-run|devops) "$p" || FAILED+=("$p (could not start)") ;;
     *) echo "Unknown part: $p (backend, frontend, e2e, e2e-run, devops)" >&2; exit 2 ;;
   esac
 done

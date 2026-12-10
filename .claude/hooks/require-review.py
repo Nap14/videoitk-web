@@ -1,99 +1,178 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: blocks `git merge <branch>` until the branch tip passed /feature-review.
+"""PreToolUse hook for Bash: blocks merging a branch until its tip passed /feature-review.
 
 The feature-review skill records a reviewed tip in <git-common-dir>/feature-review/<branch with / as __>
-(first line: the commit sha). Merging main (or origin/main) into a feature branch is always allowed, and
-so are `git merge --abort/--continue/--quit`. Exit code 2 blocks the call and shows stderr to Claude.
-The user can always merge in their own terminal; this only guards merges Claude runs.
+(first line: the commit sha). Checked: `git merge <ref>` and `git pull <remote> <ref>`, with any git
+global options before the subcommand (`git -C dir --no-pager merge`), in any part of a command line
+(`&&`, `;`, `|`, newlines). Always allowed: merging main into a feature branch, refs already in main,
+and `git merge --abort/--continue/--quit`.
+
+Fails closed when it cannot tell what is merged: a ref built from a variable or a command substitution,
+or a merge hidden inside a quoted string (`bash -c "git merge x"`, `eval`). Then Claude is asked to
+write the merge as a plain command. Exit code 2 blocks the call and shows stderr to Claude.
+This is a guard for merges Claude runs, not a security boundary: the user merges in their own terminal.
 """
+from __future__ import annotations
+
 import json
+import re
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ALWAYS_OK_REFS = {"main", "origin/main", "master", "origin/master", "HEAD"}
 CONTROL_FLAGS = {"--abort", "--continue", "--quit"}
-FLAGS_WITH_VALUE = {"-m", "-F", "-s", "-X", "--message", "--file", "--strategy", "--strategy-option"}
-SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")"}
+MERGE_FLAGS_WITH_VALUE = {
+    "-m", "-F", "-s", "-X", "--message", "--file", "--strategy", "--strategy-option", "--into-name",
+    "--cleanup", "--gpg-sign",
+}
+GIT_GLOBAL_FLAGS_WITH_VALUE = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path",
+}
+SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"}
+DYNAMIC = re.compile(r"[$`]")
+HIDDEN_MERGE = re.compile(r"\bgit\b.*\b(merge|pull)\b", re.S)
+SHELLS = {"bash", "sh", "zsh", "eval", "xargs"}  # run a string as a command
+PREFIXES = {"env", "sudo", "nohup", "time", "command", "exec"}  # run the words that follow
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def git(*args: str, cwd: str) -> str:
+@dataclass
+class Merge:
+    ref: str
+    git_dir: str | None = None  # from `git -C <dir>`, relative to the hook's cwd
+
+
+@dataclass
+class Parsed:
+    merges: list[Merge] = field(default_factory=list)
+    unclear: list[str] = field(default_factory=list)  # reasons to block without looking at git
+
+
+def _tokens(command: str) -> list[str]:
+    # Newlines separate commands like `;` does; inside quotes they only end up in the quoted token
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
+def _commands(tokens: list[str]) -> list[list[str]]:
+    out, cur = [], []
+    for t in tokens:
+        if t in SEPARATORS:
+            if cur:
+                out.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _positional(args: list[str], flags_with_value: set[str]) -> list[str]:
+    result, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in flags_with_value:
+            skip = True
+        elif not a.startswith("-"):
+            result.append(a)
+    return result
+
+
+def parse(command: str) -> Parsed:
+    parsed = Parsed()
+    try:
+        tokens = _tokens(command)
+    except ValueError:  # unbalanced quotes: Bash will refuse it anyway
+        return parsed
+
+    for cmd in _commands(tokens):
+        while cmd and (cmd[0] in PREFIXES or ASSIGNMENT.match(cmd[0])):
+            cmd = cmd[1:]
+        if not cmd:
+            continue
+        # A merge inside a string run by a shell (bash -c "...", eval "...") cannot be checked
+        if cmd[0] in SHELLS and any(HIDDEN_MERGE.search(t) for t in cmd[1:]):
+            parsed.unclear.append("a git merge/pull inside a string run by a shell")
+            continue
+        if cmd[0] != "git":
+            continue
+        i, git_dir = 1, None
+        while i < len(cmd) and cmd[i].startswith("-"):
+            if cmd[i] in GIT_GLOBAL_FLAGS_WITH_VALUE:
+                if cmd[i] == "-C" and i + 1 < len(cmd):
+                    git_dir = cmd[i + 1]
+                i += 2
+            else:
+                i += 1
+        if i >= len(cmd) or cmd[i] not in ("merge", "pull"):
+            continue
+        sub, args = cmd[i], cmd[i + 1:]
+        if sub == "merge":
+            if CONTROL_FLAGS & set(args):
+                continue
+            refs = _positional(args, MERGE_FLAGS_WITH_VALUE)
+        else:  # git pull [<remote> [<ref>...]]: merges <remote>/<ref> into the current branch
+            pos = _positional(args, {"-s", "-X", "--strategy", "--strategy-option", "--depth"})
+            if len(pos) < 2:
+                continue  # plain `git pull` / `git pull origin`: the upstream of the current branch
+            remote = pos[0]
+            refs = [r if remote == "." else f"{remote}/{r.split(':')[0]}" for r in pos[1:]]
+        for ref in refs:
+            if DYNAMIC.search(ref):
+                parsed.unclear.append(f"a ref computed at run time ({ref})")
+            else:
+                parsed.merges.append(Merge(ref, git_dir))
+    return parsed
+
+
+def git(*args: str, cwd: str | Path) -> str:
     out = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def merged_refs(command: str) -> list[str]:
-    """Branch names passed to every `git merge` in a shell command line."""
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:  # unbalanced quotes: let Bash report it
-        return []
-    refs: list[str] = []
-    i = 0
-    while i < len(tokens):
-        if tokens[i] != "git":
-            i += 1
+def problems_for(parsed: Parsed, cwd: str) -> list[str]:
+    problems = list(parsed.unclear)
+    for m in parsed.merges:
+        if m.ref in ALWAYS_OK_REFS:
             continue
-        j = i + 1
-        while j < len(tokens) and tokens[j] in ("-C", "-c"):  # git -C <dir> / -c key=val
-            j += 2
-        if j >= len(tokens) or tokens[j] != "merge":
-            i = j
-            continue
-        args, j = [], j + 1
-        while j < len(tokens) and tokens[j] not in SEPARATORS:
-            args.append(tokens[j])
-            j += 1
-        i = j
-        if CONTROL_FLAGS & set(args):
-            continue
-        skip = False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in FLAGS_WITH_VALUE:
-                skip = True
-            elif not a.startswith("-"):
-                refs.append(a)
-    return refs
+        repo = Path(cwd) / m.git_dir if m.git_dir else Path(cwd)
+        tip = git("rev-parse", "--verify", "--quiet", f"{m.ref}^{{commit}}", cwd=repo)
+        if not tip:
+            continue  # unknown ref: git itself will refuse
+        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, "main"], cwd=repo).returncode == 0:
+            continue  # already in main: nothing new to merge
+        common = git("rev-parse", "--git-common-dir", cwd=repo)
+        marks = (repo / common).resolve() / "feature-review"
+        reviewed_tips = {
+            f.read_text().splitlines()[0].strip() for f in marks.glob("*") if f.is_file() and f.read_text()
+        } if marks.is_dir() else set()
+        if tip in reviewed_tips:
+            continue  # reviewed, whether named by branch, sha or tag
+        name = m.ref.removeprefix("origin/").replace("/", "__")
+        mark = marks / name
+        reviewed = mark.read_text().splitlines()[0].strip() if mark.is_file() else ""
+        state = "never reviewed" if not reviewed else f"reviewed at {reviewed[:7]}, now at {tip[:7]}"
+        problems.append(f"{m.ref} ({state})")
+    return problems
 
 
 def main() -> int:
     data = json.load(sys.stdin)
     command = (data.get("tool_input") or {}).get("command") or ""
-    if "merge" not in command:
+    if "merge" not in command and "pull" not in command:
         return 0
-    cwd = data.get("cwd") or "."
-    common = git("rev-parse", "--git-common-dir", cwd=cwd)
-    if not common:
-        return 0
-    marks = (Path(cwd) / common).resolve() / "feature-review"
-
-    problems = []
-    for ref in merged_refs(command):
-        if ref in ALWAYS_OK_REFS:
-            continue
-        tip = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd)
-        if not tip:
-            continue  # unknown ref: git itself will refuse
-        already_in = subprocess.run(["git", "merge-base", "--is-ancestor", tip, "main"], cwd=cwd)
-        if already_in.returncode == 0:
-            continue  # already in main: nothing new to merge
-        name = ref.removeprefix("origin/").replace("/", "__")
-        mark = marks / name
-        reviewed = mark.read_text().splitlines()[0].strip() if mark.is_file() else ""
-        if reviewed != tip:
-            state = "never reviewed" if not reviewed else f"reviewed at {reviewed[:7]}, now at {tip[:7]}"
-            problems.append(f"{ref} ({state})")
-
+    problems = problems_for(parse(command), data.get("cwd") or ".")
     if problems:
         print(
-            "Merge blocked: " + "; ".join(problems) + ". Run the feature-review skill on that branch first "
-            "and fix or get the user's acceptance for every blocker. The user can merge in their own "
-            "terminal if they want to skip the review.",
+            "Merge blocked: " + "; ".join(problems) + ". Run the feature-review skill on the branch first and "
+            "fix or get the user's acceptance for every blocker; write the merge as a plain "
+            "`git merge <branch>` command. The user can merge in their own terminal to skip the review.",
             file=sys.stderr,
         )
         return 2

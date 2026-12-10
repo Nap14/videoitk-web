@@ -10,7 +10,8 @@ npm test                                         # усі тести, headless
 npm test -- --ui                                 # Playwright UI
 npm test -- tests/upload                         # одна тека / файл
 npm test -- --grep @smoke                        # за тегом
-npx tsc -p .                                     # перевірка типів
+npm run lint                                     # ESLint (правила Playwright: без waitForTimeout, test.only…)
+npm run typecheck                                # перевірка типів
 ```
 
 Playwright сам збирає фронтенд і запускає **окремий бекенд** (`start-backend.sh`) на
@@ -45,16 +46,21 @@ e2e/
   pages/                  Page Objects
     app.ts                App: зберігач усіх сторінок + навігація між ними
     base.page.ts          BasePage: навігація + heading «сторінка завантажилась»
-    login.page.ts, upload.page.ts, history.page.ts, stats.page.ts
+    login.page.ts, upload.page.ts, history.page.ts, stats.page.ts,
+    schedule.page.ts, thumbnails.page.ts, settings.page.ts
     components/           компоненти, що повторюються
       nav-bar.component.ts    вкладки в шапці
       table.component.ts      будь-яка таблиця: rowWith(text)
       upload-row.component.ts рядок відео на «Завантаженні»
+      invites-card.component.ts  картка «Запрошення» в налаштуваннях
+      preview-banner.component.ts банер режиму перегляду
   fixtures/
     index.ts              `test` і `expect` для всіх спеків
     factories.ts          унікальні дані (email і ім'я викладача)
     zoom-folder.ts        тимчасова папка ZOOM з відео-файлами
     youtube-mock.ts       імітація YouTube
+    images.ts             зображення для завантаження (pngFile)
+    preview.ts            посилання на режим перегляду
   tests/                  спеки за розділами застосунку
 ```
 

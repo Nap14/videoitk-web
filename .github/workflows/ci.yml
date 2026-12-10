@@ -24,7 +24,8 @@ jobs:
         db: [sqlite, postgres] # dev runs on SQLite, production on PostgreSQL 17
     services:
       postgres:
-        image: postgres:17-alpine
+        # an empty image skips the service, so the sqlite leg starts no database
+        image: ${{ matrix.db == 'postgres' && 'postgres:17-alpine' || '' }}
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -96,5 +97,7 @@ jobs:
         if: failure()
         with:
           name: playwright-report
-          path: e2e/playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
           retention-days: 7
