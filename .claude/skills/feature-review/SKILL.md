@@ -108,3 +108,27 @@ b="$(git rev-parse --abbrev-ref HEAD)"; f="$d/${b//\//__}"
 
 Any new commit changes the tip, so the branch needs a new (incremental) review before the merge.
 Merging is still a separate request from the user: a review is never permission to merge.
+
+## 6. Fixing (only after the user chose what to fix)
+
+The cause is always analysed by you. Who writes the fix depends on its shape:
+
+- **Fix it yourself**: subtle bugs, anything needing judgement or touching logic, and small fixes of
+  a few lines. You already hold the context; explaining it to a subagent and checking its work would
+  cost more than the fix.
+- **Delegate to the `fixer` agent**: many similar mechanical edits (labels, `raise … from exc`,
+  logging in `except`, renames across files). Write a plan it can follow without thinking:
+
+  ```
+  Checks to run after: scripts/check.sh <parts>
+  Kind A: <rule>. Example: <before> → <after>
+  - path:line <what to change>
+  - …
+  Kind B: …
+  ```
+
+  Several fixers may run in parallel if their files do not overlap.
+
+Then read the whole resulting diff yourself (`git diff`), not the fixer's report alone, and run
+`scripts/check.sh` for the touched parts. UI fixes get an e2e spec as usual. Do not commit unless the
+user asked to.
