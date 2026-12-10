@@ -42,7 +42,7 @@ def test_copy_from_sqlite_replace(tmp_path) -> None:
         c.execute(text(f'CREATE DATABASE "{name}"'))
     url = make_url(settings.DATABASE_URL).set(database=name).render_as_string(hide_password=False)
     env = {**os.environ, "DATABASE_URL": url, "DATA_DIR": str(settings.DATA_DIR)}
-    run = lambda *extra: subprocess.run(  # noqa: E731
+    run = lambda *extra: subprocess.run(  # noqa: E731, S603
         [sys.executable, "-m", "app.cli", "copy-from-sqlite", "--source", str(src), *extra],
         env=env, capture_output=True, text=True,
     )

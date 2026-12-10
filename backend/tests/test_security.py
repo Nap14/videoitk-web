@@ -11,7 +11,6 @@ from app.api.youtube import safe_return_url
 from app.core.config import KNOWN_WEAK_SECRETS, _resolve_secret, settings
 from app.core.security import create_purpose_token, validate_password_strength
 
-
 # --- secrets ---------------------------------------------------------------------------------
 
 def test_weak_or_short_secrets_are_rejected(monkeypatch, tmp_path) -> None:

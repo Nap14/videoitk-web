@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -216,7 +217,8 @@ class CourseAlias(Base):
 # SQLite ignores VARCHAR(n) limits, PostgreSQL rejects longer values with an error (e.g. a long
 # YouTube error message in youtube_details would turn a finished upload into a 500). Every mapped
 # string column is cut to its declared length before INSERT/UPDATE.
-from sqlalchemy import event, inspect as sa_inspect  # noqa: E402
+from sqlalchemy import event  # noqa: E402
+from sqlalchemy import inspect as sa_inspect  # noqa: E402
 from sqlalchemy.orm import Mapper  # noqa: E402
 
 

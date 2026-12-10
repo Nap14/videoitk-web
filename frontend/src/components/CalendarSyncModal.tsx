@@ -84,7 +84,6 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
 
   useEffect(() => {
     void fetchPreview(weekOffset, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekOffset]);
 
   /**

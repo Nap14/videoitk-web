@@ -153,7 +153,7 @@ def init_upload_endpoint(
             origin=origin,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise HTTPException(status_code=502, detail=str(exc))  # noqa: B904
 
     rec = UploadRecord(
         user_id=user.id,
@@ -227,7 +227,7 @@ async def upload_chunk_proxy(
         )
     except Exception as exc:
         # Don't mark the record failed here: the browser retries and may still succeed.
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise HTTPException(status_code=502, detail=str(exc))  # noqa: B904
 
     if http_status in (200, 201) and completed_json:
         return {"status": "completed", "video_id": completed_json.get("id")}

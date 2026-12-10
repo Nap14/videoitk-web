@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from typing import Generator, Iterator
-
 import logging
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Generator, Iterator
 
 from sqlalchemy import Connection, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -195,7 +194,7 @@ def run_legacy_pre_alembic_migrations() -> None:
                     if r.get("youtube_token_json"):
                         try:
                             save_user_youtube_token(uid, json.loads(r["youtube_token_json"]))
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass
                     if r.get("youtube_channel_title") and not shared_ch_title:
                         shared_ch_title = r["youtube_channel_title"]

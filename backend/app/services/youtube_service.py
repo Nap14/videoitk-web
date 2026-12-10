@@ -152,7 +152,7 @@ def fetch_channel_title(creds: Credentials) -> Optional[str]:
         items = res.get("items", [])
         if items:
             return items[0]["snippet"]["title"]
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return None
 

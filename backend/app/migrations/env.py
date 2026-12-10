@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.core.database import Base
 import app.models.entities  # noqa: F401  (register models on Base.metadata)
+from app.core.database import Base
 
 config = context.config
 target_metadata = Base.metadata

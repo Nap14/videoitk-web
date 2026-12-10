@@ -18,7 +18,7 @@ logger = logging.getLogger("videoitk.secrets")
 # Used ONLY to decrypt legacy data, which is then re-encrypted with the current key at startup.
 LEGACY_ENCRYPTION_SECRETS: List[str] = sorted(KNOWN_WEAK_SECRETS)
 
-FERNET_TOKEN_PREFIX = "gAAAAA"
+FERNET_TOKEN_PREFIX = "gAAAAA"  # noqa: S105
 
 
 def _derive_key(raw_secret: str) -> bytes:
@@ -192,7 +192,7 @@ def get_shared_youtube_token() -> Optional[Dict[str, Any]]:
                 save_shared_youtube_token(parsed)
                 legacy.unlink(missing_ok=True)
                 return parsed
-        except Exception:
+        except Exception:  # noqa: S110
             pass
     return None
 
