@@ -33,6 +33,12 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
   const [importedLmsToken, setImportedLmsToken] = useState<string | null>(null);
 
   useEffect(() => {
+    // Preview never accepts a real token: drop any #lms_token without keeping it
+    if (inPreview) {
+      consumeLmsTokenFromHash();
+      clearPendingLmsToken();
+      return;
+    }
     const capture = () => {
       const tok = consumeLmsTokenFromHash();
       if (tok) {
@@ -44,14 +50,14 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
     // The bookmarklet reuses an already open VideoITK tab: then only the #hash changes, no reload
     window.addEventListener('hashchange', capture);
     return () => window.removeEventListener('hashchange', capture);
-  }, []);
+  }, [inPreview]);
 
   useEffect(() => {
-    if (user && !importedLmsToken) {
+    if (user && !importedLmsToken && !inPreview) {
       const pending = popPendingLmsToken();
       if (pending) setImportedLmsToken(pending);
     }
-  }, [user, importedLmsToken]);
+  }, [user, importedLmsToken, inPreview]);
 
   // Result of the Google OAuth redirect (?youtube=... or ?calendar=...): tell the user, then clean the URL
   useEffect(() => {

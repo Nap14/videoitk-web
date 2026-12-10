@@ -6,10 +6,14 @@ import { InvitesCard } from './components/invites-card.component';
 export class SettingsPage extends BasePage {
   readonly heading: Locator;
   readonly invites: InvitesCard;
+  readonly bookmarkletToggle: Locator;
+  readonly bookmarklet: Locator;
 
   constructor(page: Page) {
     super(page);
     this.heading = page.getByRole('heading', { name: 'Профіль викладача' });
     this.invites = new InvitesCard(page.getByRole('region', { name: 'Запрошення' }));
+    this.bookmarkletToggle = page.getByRole('button', { name: /Оновлювати токен в один клік/ });
+    this.bookmarklet = page.getByText('Токен → VideoITK', { exact: true });
   }
 }

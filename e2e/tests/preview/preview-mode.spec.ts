@@ -44,6 +44,25 @@ test.describe('Режим перегляду', () => {
     expect(apiTraffic.requests.slice(before)).toEqual([]);
   });
 
+  test('the token bookmark is only a look-alike: no real script to drag or copy', async ({ inPreview }) => {
+    const settings = await inPreview.goToSettings();
+    await settings.bookmarkletToggle.click();
+
+    await expect(settings.bookmarklet).toBeVisible();
+    await expect(settings.bookmarklet).not.toHaveAttribute('href', /.+/);
+    await expect(settings.bookmarklet).toHaveAttribute('draggable', 'false');
+    await expect(inPreview.page.getByRole('button', { name: 'скопіювати код закладки' })).toHaveCount(0);
+  });
+
+  test('a token in the address bar is ignored in preview', async ({ app, previewLink }) => {
+    await app.page.goto(`/?preview=${previewLink.token}#lms_token=eyJhbGciOiJIUzI1NiJ9.e30.x`);
+    await expect(app.previewBanner.root).toBeVisible();
+    await app.upload.waitUntilLoaded();
+
+    await expect(app.page.getByRole('heading', { name: 'Токен із SendPulse' })).toHaveCount(0);
+    expect(new URL(app.page.url()).hash).toBe('');
+  });
+
   test('leaving the demo shows the login page', async ({ inPreview }) => {
     await inPreview.previewBanner.exitButton.click();
     await expect(inPreview.login.submit).toBeVisible();
