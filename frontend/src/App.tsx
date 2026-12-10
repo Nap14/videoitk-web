@@ -1,12 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HeaderBar, type NavTabKey } from './components/HeaderBar';
 import { LmsTokenImportDialog } from './components/LmsTokenImportDialog';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import {
   clearPendingLmsToken,
+  CONNECT_LMS_EVENT,
   consumeLmsTokenFromHash,
+  isSendPulseOrigin,
+  LMS_TOKEN_ACK,
+  LMS_TOKEN_MESSAGE,
+  looksLikeJwt,
+  openSendPulseForToken,
   popPendingLmsToken,
   stashPendingLmsToken,
+  VIDEOITK_WINDOW_NAME,
 } from './lib/lmsBookmarklet';
 import type { CalendarStatus, LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
@@ -41,6 +48,40 @@ export const App: React.FC = () => {
     // The bookmarklet reuses an already open VideoITK tab: then only the #hash changes, no reload
     window.addEventListener('hashchange', capture);
     return () => window.removeEventListener('hashchange', capture);
+  }, []);
+
+  // The token bookmarklet on SendPulse hands the token back to this tab (it opened SendPulse):
+  // accept it only from a SendPulse page, confirm receipt so that tab can close itself.
+  useEffect(() => {
+    window.name = VIDEOITK_WINDOW_NAME; // a fallback window.open(..., 'videoitk') lands here, not in a new tab
+    const onMessage = (ev: MessageEvent) => {
+      if (!isSendPulseOrigin(ev.origin)) return;
+      const data = ev.data as { type?: string; token?: unknown } | null;
+      if (!data || data.type !== LMS_TOKEN_MESSAGE || typeof data.token !== 'string') return;
+      const tok = data.token.trim();
+      if (!looksLikeJwt(tok)) return;
+      (ev.source as Window | null)?.postMessage({ type: LMS_TOKEN_ACK }, ev.origin);
+      stashPendingLmsToken(tok); // survives the login screen if the teacher isn't signed in yet
+      setImportedLmsToken(tok);
+      window.focus();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  // The bookmark clicked on VideoITK itself: open the school's SendPulse page for a fresh token
+  const tokenPageUrl = useRef('https://login.sendpulse.com/');
+  useEffect(() => {
+    if (user?.lms_token_page_url) tokenPageUrl.current = user.lms_token_page_url;
+  }, [user?.lms_token_page_url]);
+  useEffect(() => {
+    const onConnect = () => {
+      if (!openSendPulseForToken(tokenPageUrl.current)) {
+        window.alert('Браузер заблокував нову вкладку. Дозвольте спливаючі вікна для VideoITK і натисніть ще раз.');
+      }
+    };
+    window.addEventListener(CONNECT_LMS_EVENT, onConnect);
+    return () => window.removeEventListener(CONNECT_LMS_EVENT, onConnect);
   }, []);
 
   useEffect(() => {

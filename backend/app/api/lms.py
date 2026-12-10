@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_user, is_admin
+from app.core.security import get_current_user, is_admin, require_admin
 from app.models.entities import ScheduleSlot, UploadRecord, User
 from app.services.lms_service import (
+    get_lms_token_page_url,
+    validate_lms_token_page_url,
     SendPulseLmsClient,
     clean_lms_token,
     get_effective_school_id,
@@ -59,6 +61,28 @@ def get_lms_status(
         db.refresh(user)
 
     return inspect_lms_token(user, verify_online=False, db=db)
+
+
+class TokenPageRequest(BaseModel):
+    url: str = ""
+
+
+@router.put("/token-page")
+def update_lms_token_page(
+    req: TokenPageRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """SendPulse page teachers are sent to for a fresh token ("" = the default login page)."""
+    url = req.url.strip()
+    err = validate_lms_token_page_url(url)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    ss = get_school_settings(db)
+    ss.lms_token_page_url = url
+    ss.updated_by_user_id = user.id
+    db.commit()
+    return {"lms_token_page_url": get_lms_token_page_url(db), "custom": bool(url)}
 
 
 @router.put("/token")

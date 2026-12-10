@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 import { NavBar } from './components/nav-bar.component';
+import { TokenImportDialog } from './components/token-import-dialog.component';
 import { HistoryPage } from './history.page';
 import { LoginPage } from './login.page';
+import { SettingsPage } from './settings.page';
 import { StatsPage } from './stats.page';
 import { UploadPage } from './upload.page';
 
@@ -12,6 +14,8 @@ export class App {
   readonly upload: UploadPage;
   readonly history: HistoryPage;
   readonly stats: StatsPage;
+  readonly settings: SettingsPage;
+  readonly tokenDialog: TokenImportDialog;
 
   constructor(readonly page: Page) {
     this.nav = new NavBar(page);
@@ -19,6 +23,8 @@ export class App {
     this.upload = new UploadPage(page);
     this.history = new HistoryPage(page);
     this.stats = new StatsPage(page);
+    this.settings = new SettingsPage(page);
+    this.tokenDialog = new TokenImportDialog(page);
   }
 
   /** Opens the app; signed in, it lands on «Завантаження». */
@@ -46,6 +52,21 @@ export class App {
     await this.nav.open('Завантаження');
     await this.upload.waitUntilLoaded();
     return this.upload;
+  }
+
+  async goToSettings(): Promise<SettingsPage> {
+    await this.nav.open('Налаштування');
+    await this.settings.waitUntilLoaded();
+    return this.settings;
+  }
+
+  /** Marks the loaded document; isSameDocument() is false after any reload or navigation. */
+  async markDocument(): Promise<void> {
+    await this.page.evaluate(() => ((window as unknown as { __e2eDoc: boolean }).__e2eDoc = true));
+  }
+
+  async isSameDocument(): Promise<boolean> {
+    return this.page.evaluate(() => (window as unknown as { __e2eDoc?: boolean }).__e2eDoc === true);
   }
 
   async goToStats(): Promise<StatsPage> {
