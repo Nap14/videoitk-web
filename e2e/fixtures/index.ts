@@ -3,6 +3,7 @@ import { ApiApp } from '../api/api-app';
 import { SEED_SUPERADMIN } from '../config/env';
 import { App } from '../pages/app';
 import { newTeacher } from './factories';
+import { ApiTraffic } from './preview';
 import { YoutubeMock } from './youtube-mock';
 import { ZoomFolders } from './zoom-folder';
 
@@ -26,6 +27,12 @@ interface Fixtures {
   asSuperadmin: App;
   zoomFolders: ZoomFolders;
   youtube: YoutubeMock;
+  /** A fresh preview link for this test (revoked afterwards). */
+  previewLink: { id: number; token: string };
+  /** The app opened through `previewLink`: the demo, no sign-in, on «Завантаження». */
+  inPreview: App;
+  /** Every request from the page that reached the VideoITK API. */
+  apiTraffic: ApiTraffic;
 }
 
 export const test = base.extend<Fixtures>({
@@ -50,6 +57,20 @@ export const test = base.extend<Fixtures>({
   asSuperadmin: async ({ app, superadmin }, use) => {
     await app.useToken(superadmin.token);
     await app.openSignedIn();
+    await use(app);
+  },
+
+  apiTraffic: async ({ page }, use) => use(new ApiTraffic(page)),
+
+  previewLink: async ({ superadmin }, use) => {
+    const link = await superadmin.auth.createPreviewLink();
+    await use(link);
+    await superadmin.auth.revokeInvite(link.id).catch(() => undefined); // a test may have revoked it already
+  },
+
+  inPreview: async ({ app, previewLink }, use) => {
+    await app.openPreview(previewLink.token);
+    await app.upload.waitUntilLoaded();
     await use(app);
   },
 

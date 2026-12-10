@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -50,6 +50,8 @@ class ChangePasswordRequest(BaseModel):
 
 class CreateInviteRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
+    # teacher / admin: single-use registration link; preview: reusable link to the demo (no account)
+    role: Literal["teacher", "admin", "preview"] = "teacher"
     expires_in_days: Optional[int] = Field(default=None, ge=1, le=30)
 
 
@@ -91,6 +93,12 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Реєстрація можлива лише за дійсним запрошенням від адміністратора",
+        )
+
+    if invite.role == "preview":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Це посилання лише для перегляду: зареєструватися за ним не можна",
         )
 
     norm_email = req.email.strip().lower()
@@ -218,7 +226,12 @@ def check_invite(token: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     inv = find_usable_invite(db, token)
     if not inv:
         raise HTTPException(status_code=404, detail="Запрошення недійсне, вже використане або прострочене")
-    return {"valid": True, "email": inv.email, "expires_at": serialize_invite(inv)["expires_at"]}
+    return {
+        "valid": True,
+        "email": inv.email,
+        "role": inv.role or "teacher",
+        "expires_at": serialize_invite(inv)["expires_at"],
+    }
 
 
 @router.get("/invites")
@@ -233,13 +246,16 @@ def create_invite_endpoint(
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    email = (req.email or "").strip().lower() or None
+    if req.role == "admin" and not is_superadmin(user):
+        raise HTTPException(status_code=403, detail="Запрошувати адміністраторів може лише суперадмін")
+    # a preview link opens the demo for anyone who has it: it is not tied to an address
+    email = None if req.role == "preview" else ((req.email or "").strip().lower() or None)
     if email:
         if "@" not in email:
             raise HTTPException(status_code=400, detail="Введіть коректну email-адресу")
         if db.query(User).filter(User.email == email).first():
             raise HTTPException(status_code=409, detail="Користувач із такою поштою вже існує")
-    inv, raw = create_invite(db, user, email=email, expires_in_days=req.expires_in_days)
+    inv, raw = create_invite(db, user, email=email, expires_in_days=req.expires_in_days, role=req.role)
     # The raw token is returned ONCE; the frontend builds the link from its own origin.
     return {"invite": serialize_invite(inv), "token": raw}
 

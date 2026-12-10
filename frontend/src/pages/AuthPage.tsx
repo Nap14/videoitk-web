@@ -6,6 +6,8 @@ import type { UserProfile } from '../lib/types';
 
 interface AuthPageProps {
   onAuthenticated: (user: UserProfile) => void;
+  /** Shown above the form, e.g. "the preview link is no longer valid" */
+  notice?: string;
 }
 
 function readInviteToken(): string {
@@ -18,7 +20,7 @@ function clearInviteFromUrl(): void {
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
-export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
+export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated, notice }) => {
   const [inviteToken] = useState(readInviteToken);
   const [inviteState, setInviteState] = useState<'none' | 'checking' | 'valid' | 'invalid'>(
     inviteToken ? 'checking' : 'none'
@@ -37,9 +39,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     if (!inviteToken) return;
     (async () => {
       try {
-        const res = await apiFetch<{ valid: boolean; email: string | null }>(
+        const res = await apiFetch<{ valid: boolean; email: string | null; role?: string }>(
           `/api/auth/invites/${encodeURIComponent(inviteToken)}`
         );
+        if (res.role === 'preview') {
+          // a preview link sent as ?invite=...: open the demo instead of registration
+          window.location.replace(`${window.location.pathname}?preview=${encodeURIComponent(inviteToken)}`);
+          return;
+        }
         setInviteState('valid');
         if (res.email) {
           setInviteEmail(res.email);
@@ -96,6 +103,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           {mode === 'login' ? 'Вхід у кабінет' : 'Реєстрація за запрошенням'}
         </h2>
 
+        {notice && (
+          <div role="alert" className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            {notice}
+          </div>
+        )}
         {inviteState === 'invalid' && (
           <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             Це запрошення недійсне, вже використане або прострочене. Попросіть адміністратора надіслати нове.

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DAYS, LessonModal } from '../components/LessonModal';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { isPreviewMode } from '../lib/preview/mode';
 import { lmsStatusLabel } from '../lib/statusLabels';
 import {
   deleteLocalZoomFolder,
@@ -165,6 +166,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   onLmsHealthChange,
   active = true,
 }) => {
+  const previewMode = isPreviewMode();
   const [mode, setMode] = useState<'1' | '2' | '3'>('1');
   const [rootFolderName, setRootFolderName] = useState<string>('');
   const [localFolders, setLocalFolders] = useState<LocalZoomFolder[]>([]);
@@ -914,9 +916,14 @@ export const UploadPage: React.FC<UploadPageProps> = ({
               )}
             </div>
 
+            {previewMode && (
+              <span className="text-xs text-amber-300">
+                У режимі перегляду відео не завантажуються: ви бачите, як застосунок знаходить і підписує записи.
+              </span>
+            )}
             <button
               type="button"
-              disabled={running || rows.filter((r) => r.selected).length === 0}
+              disabled={previewMode || running || rows.filter((r) => r.selected).length === 0}
               onClick={startBatchUpload}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-500 disabled:opacity-40"
             >

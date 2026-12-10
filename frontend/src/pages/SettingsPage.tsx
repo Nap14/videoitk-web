@@ -14,6 +14,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { isPreviewMode } from '../lib/preview/mode';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import { InvitesCard } from '../components/InvitesCard';
 import { LmsBookmarkletHelp } from '../components/LmsBookmarkletHelp';
@@ -248,6 +249,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const res = await apiFetch<{ auth_url: string; redirect_uri: string }>(
         `/api/calendar/oauth/start?frontend_return_url=${encodeURIComponent(returnUrl)}`
       );
+      if (isPreviewMode()) {
+        // the demo "connects" without Google sign-in: just refresh the status
+        onCalendarUpdated(await apiFetch<CalendarStatus>('/api/calendar/status'));
+        return;
+      }
       window.location.href = res.auth_url;
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Помилка запуску авторизації Google Calendar');
@@ -836,7 +842,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
         )}
-        {user.is_admin && <InvitesCard />}
+        {user.is_admin && <InvitesCard isSuperadmin={user.is_superadmin} />}
       </div>
     </div>
   );

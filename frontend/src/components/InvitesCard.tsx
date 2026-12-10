@@ -10,14 +10,26 @@ const STATUS_LABEL: Record<InviteItem['status'], { text: string; cls: string }> 
   revoked: { text: 'Скасоване', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' },
 };
 
+type InviteRole = 'teacher' | 'admin' | 'preview';
+
+const ROLE_LABEL: Record<string, string> = { teacher: 'Викладач', admin: 'Адміністратор', preview: 'Перегляд' };
+
+const ROLE_HINT: Record<InviteRole, string> = {
+  teacher: 'Одноразове посилання: людина реєструється як викладач.',
+  admin: 'Одноразове посилання: людина реєструється як адміністратор школи (бачить налаштування школи й запрошення).',
+  preview:
+    'Посилання на режим перегляду: без реєстрації й логіну, з вигаданими даними, нічого не зберігається. Діє для всіх, у кого воно є, доки не спливе або ви його не скасуєте.',
+};
+
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-/** Admin-only: create single-use registration links for new teachers. */
-export const InvitesCard: React.FC = () => {
+/** Admin-only: registration links (teacher, admin) and preview links. Admin invites: superadmin only. */
+export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin = false }) => {
   const [invites, setInvites] = useState<InviteItem[]>([]);
+  const [role, setRole] = useState<InviteRole>('teacher');
   const [email, setEmail] = useState('');
   const [days, setDays] = useState(7);
   const [newLink, setNewLink] = useState('');
@@ -46,9 +58,10 @@ export const InvitesCard: React.FC = () => {
     try {
       const res = await apiFetch<{ invite: InviteItem; token: string }>('/api/auth/invites', {
         method: 'POST',
-        body: JSON.stringify({ email: email.trim() || null, expires_in_days: days }),
+        body: JSON.stringify({ email: role === 'preview' ? null : email.trim() || null, expires_in_days: days, role }),
       });
-      setNewLink(`${window.location.origin}/?invite=${encodeURIComponent(res.token)}`);
+      const param = role === 'preview' ? 'preview' : 'invite';
+      setNewLink(`${window.location.origin}/?${param}=${encodeURIComponent(res.token)}`);
       setEmail('');
       await load();
     } catch (err) {
@@ -74,27 +87,47 @@ export const InvitesCard: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-6">
+    <section aria-labelledby="invites-title" className="flex flex-col rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-6">
       <div className="mb-3 flex items-center gap-2.5">
         <UserPlus className="h-5 w-5 text-indigo-400" />
-        <h2 className="text-lg font-bold text-white">Запросити викладача</h2>
+        <h2 id="invites-title" className="text-lg font-bold text-white">Запрошення</h2>
       </div>
       <p className="mb-4 text-xs leading-relaxed text-slate-400">
-        Реєстрація відкрита лише за посиланням. Кожне посилання одноразове. Можна прив&apos;язати його до
-        конкретної пошти — тоді зареєструватися зможе тільки власник цієї адреси.
+        Реєстрація відкрита лише за посиланням. Посилання для викладача чи адміністратора одноразове, і його можна
+        прив&apos;язати до конкретної пошти — тоді зареєструватися зможе тільки власник цієї адреси.
       </p>
 
       <form onSubmit={handleCreate} className="flex flex-wrap items-end gap-2.5">
-        <div className="min-w-[200px] flex-1">
-          <label className="mb-1 block text-xs font-medium text-slate-300">Пошта викладача (необов&apos;язково)</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="teacher@gmail.com"
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500"
-          />
+        <div>
+          <label htmlFor="invite-role" className="mb-1 block text-xs font-medium text-slate-300">
+            Тип запрошення
+          </label>
+          <select
+            id="invite-role"
+            value={role}
+            onChange={(e) => setRole(e.target.value as InviteRole)}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          >
+            <option value="teacher">Викладач</option>
+            {isSuperadmin && <option value="admin">Адміністратор</option>}
+            <option value="preview">Перегляд (без логіну)</option>
+          </select>
         </div>
+        {role !== 'preview' && (
+          <div className="min-w-[200px] flex-1">
+            <label htmlFor="invite-email" className="mb-1 block text-xs font-medium text-slate-300">
+              Пошта (необов&apos;язково)
+            </label>
+            <input
+              id="invite-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="teacher@gmail.com"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500"
+            />
+          </div>
+        )}
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-300">Дійсне</label>
           <select
@@ -118,6 +151,7 @@ export const InvitesCard: React.FC = () => {
           {busy ? 'Створення...' : 'Створити посилання'}
         </button>
       </form>
+      <p className="mt-2 text-[11px] text-slate-500">{ROLE_HINT[role]}</p>
 
       {error && (
         <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</div>
@@ -126,11 +160,12 @@ export const InvitesCard: React.FC = () => {
       {newLink && (
         <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
           <div className="mb-1.5 text-[11px] text-emerald-200">
-            Скопіюйте та надішліть викладачу. Посилання показується лише один раз.
+            Скопіюйте та надішліть. Посилання показується лише один раз.
           </div>
           <div className="flex items-center gap-2">
             <input
               readOnly
+              aria-label="Нове посилання"
               value={newLink}
               onFocus={(e) => e.target.select()}
               className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-200"
@@ -152,6 +187,7 @@ export const InvitesCard: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500">
               <tr>
+                <th className="pb-2 font-medium">Тип</th>
                 <th className="pb-2 font-medium">Пошта</th>
                 <th className="pb-2 font-medium">Статус</th>
                 <th className="pb-2 font-medium">Дійсне до</th>
@@ -161,6 +197,7 @@ export const InvitesCard: React.FC = () => {
             <tbody className="divide-y divide-slate-800">
               {invites.map((inv) => (
                 <tr key={inv.id}>
+                  <td className="py-2 pr-2 text-slate-300">{ROLE_LABEL[inv.role] ?? inv.role}</td>
                   <td className="py-2 pr-2 text-slate-300">{inv.email || <span className="text-slate-500">будь-яка</span>}</td>
                   <td className="py-2 pr-2">
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] ${STATUS_LABEL[inv.status].cls}`}>
@@ -188,6 +225,6 @@ export const InvitesCard: React.FC = () => {
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 };
