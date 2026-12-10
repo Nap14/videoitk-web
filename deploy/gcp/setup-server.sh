@@ -14,7 +14,7 @@ BASE=/opt/videoitk
 APP_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
 
 echo "==> 1/6 Swap 2 GB (e2-micro has only 1 GB RAM; needed for docker builds)"
-if ! swapon --show | grep -q /swapfile; then
+if ! swapon --show | grep /swapfile >/dev/null; then
   fallocate -l 2G /swapfile
   chmod 600 /swapfile
   mkswap /swapfile
