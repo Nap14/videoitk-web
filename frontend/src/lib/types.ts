@@ -125,6 +125,8 @@ export interface UserProfile {
   role: string;
   is_admin: boolean;
   is_superadmin: boolean;
+  /** SendPulse page opened for a fresh LMS token (school setting, admin-editable) */
+  lms_token_page_url: string;
   timezone: string;
   lms_school_id: string;
   lms_health: LmsHealth;

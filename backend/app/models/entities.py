@@ -78,6 +78,8 @@ class SchoolSettings(Base):
     shared_youtube_channel_title = Column(String(255), nullable=True)
     calendar_admin_email = Column(String(255), default="", nullable=False)
     gemini_api_key_encrypted = Column(Text, default="", nullable=False)  # Fernet, set by admin in the UI
+    # SendPulse page opened for a fresh LMS token ("" = DEFAULT_LMS_TOKEN_PAGE_URL), set by an admin
+    lms_token_page_url = Column(String(512), default="", nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     updated_by_user_id = Column(Integer, nullable=True)
 

@@ -1,12 +1,24 @@
 /**
- * "Передати токен у VideoITK" bookmarklet.
+ * "Токен → VideoITK" bookmarklet and the round trip VideoITK → SendPulse → VideoITK.
  *
- * The teacher clicks the bookmark while on SendPulse. The script picks up the SendPulse token
- * (see bookmarkletSource) and opens VideoITK at `<origin>/#lms_token=<token>`. The URL fragment (after #) is never
- * sent to any server, and VideoITK removes it from the address bar immediately after reading it.
+ * 1. VideoITK opens SendPulse in a new tab (button, or the bookmark clicked on VideoITK itself).
+ * 2. On SendPulse the teacher clicks the bookmark; it picks up the token (see bookmarkletSource) and
+ *    posts it back to the VideoITK tab that opened it (postMessage, no reload, page state kept).
+ *    VideoITK acknowledges; the SendPulse tab then closes itself.
+ * 3. No opener / no acknowledgement (SendPulse opened by hand, or the browser cut the link between
+ *    the tabs): a button opens VideoITK at `<origin>/#lms_token=<token>`, as before. The URL fragment
+ *    is never sent to any server, and VideoITK removes it from the address bar immediately.
  */
 
 export const LMS_TOKEN_HASH_KEY = 'lms_token';
+/** postMessage types between the bookmarklet (on SendPulse) and VideoITK */
+export const LMS_TOKEN_MESSAGE = 'videoitk-lms-token';
+export const LMS_TOKEN_ACK = 'videoitk-lms-token-ack';
+/** Fired by the bookmark when it is clicked on VideoITK itself: "open SendPulse for me" */
+export const CONNECT_LMS_EVENT = 'videoitk:connect-lms';
+/** window.name of the VideoITK tab, so a fallback window.open() lands in the same tab */
+export const VIDEOITK_WINDOW_NAME = 'videoitk';
+const SENDPULSE_WINDOW_NAME = 'videoitk-sendpulse';
 const PENDING_STORAGE_KEY = 'videoitk_pending_lms_token';
 const SENDPULSE_COOKIE_NAME = 'oauth_access_token';
 
@@ -23,8 +35,13 @@ const SENDPULSE_COOKIE_NAME = 'oauth_access_token';
 function bookmarkletSource(videoitkOrigin: string): string {
   return `(() => {
   var target = ${JSON.stringify(videoitkOrigin)};
+  if (location.origin === target) {
+    /* clicked on VideoITK itself: it opens the school's SendPulse page */
+    window.dispatchEvent(new CustomEvent('${CONNECT_LMS_EVENT}'));
+    return;
+  }
   if (!/(^|\\.)sendpulse\\.(com|ua)$/.test(location.hostname)) {
-    alert('VideoITK: спершу відкрийте SendPulse (login.sendpulse.com) і натисніть закладку там.');
+    alert('VideoITK: натисніть закладку на сторінці VideoITK (відкриється SendPulse) або на сторінці SendPulse.');
     return;
   }
   if (window.__videoitkLms) { return; }
@@ -61,18 +78,40 @@ function bookmarkletSource(videoitkOrigin: string): string {
   closeBtn.onclick = cleanup;
   window.__videoitkLms = true;
 
-  var found = function (tok) {
-    if (done) return;
-    done = true;
-    restore();
+  var offerButton = function (tok) {
     text.textContent = 'Токен знайдено ✓ Натисніть, щоб передати його у VideoITK.';
     var go = mkBtn('Передати у VideoITK', true);
     go.onclick = function () {
-      window.open(target + '/#${LMS_TOKEN_HASH_KEY}=' + encodeURIComponent(tok), 'videoitk');
+      window.open(target + '/#${LMS_TOKEN_HASH_KEY}=' + encodeURIComponent(tok), '${VIDEOITK_WINDOW_NAME}');
       cleanup();
     };
     actions.appendChild(go);
     go.focus();
+  };
+  var found = function (tok) {
+    if (done) return;
+    done = true;
+    restore();
+    var opener = null;
+    try { opener = window.opener; } catch (e) {}
+    if (!opener) { offerButton(tok); return; }
+    /* Back to the VideoITK tab that opened this one; it confirms with an ack */
+    text.textContent = 'Токен знайдено ✓ Передаю у VideoITK…';
+    var acked = false;
+    var onAck = function (ev) {
+      if (ev.origin !== target || !ev.data || ev.data.type !== '${LMS_TOKEN_ACK}') return;
+      acked = true;
+      window.removeEventListener('message', onAck);
+      text.textContent = 'Токен передано у VideoITK ✓ Ця вкладка зараз закриється.';
+      setTimeout(function () { cleanup(); window.close(); }, 1200);
+    };
+    window.addEventListener('message', onAck);
+    try { opener.postMessage({ type: '${LMS_TOKEN_MESSAGE}', token: tok }, target); } catch (e) {}
+    setTimeout(function () {
+      if (acked) return;
+      window.removeEventListener('message', onAck);
+      offerButton(tok);
+    }, 2500);
   };
   var check = function (v) {
     if (!v) return;
@@ -109,6 +148,26 @@ function bookmarkletSource(videoitkOrigin: string): string {
     text.textContent = 'Не вдалося перехопити токен за 2 хв. Оновіть сторінку SendPulse, натисніть закладку і відкрийте курс.';
   }, 120000);
 })();`;
+}
+
+/** Is this a SendPulse page (where the bookmarklet runs)? Used to trust incoming token messages. */
+export function isSendPulseOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'https:' && /(^|\.)sendpulse\.(com|ua)$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens the school's SendPulse page in a new tab that keeps a link back to this one (no noopener),
+ * so the bookmarklet there can hand the token straight back. Returns false if a popup blocker stopped it.
+ */
+export function openSendPulseForToken(url: string): boolean {
+  window.name = VIDEOITK_WINDOW_NAME;
+  const w = window.open(url, SENDPULSE_WINDOW_NAME);
+  return Boolean(w);
 }
 
 /** Value for <a href>: percent-encoded so `#`, `%`, quotes etc. survive inside a bookmark URL. */
