@@ -61,6 +61,9 @@ export const LmsBookmarkletHelp: React.FC<{ defaultOpen?: boolean }> = ({
               </span>
               :
               <div className="mt-2">
+                {/* Meant to be dragged to the bookmarks bar, not clicked: the javascript: href is set
+                    through the ref because React blocks javascript: URLs in JSX */}
+                {/* eslint-disable-next-line jsx-a11y/anchor-is-valid, jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
                 <a
                   ref={linkRef}
                   onClick={(e) => {

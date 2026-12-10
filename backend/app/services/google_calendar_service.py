@@ -219,8 +219,8 @@ def _calendar_has_school_admin_events(
             o_em = str((ev.get("organizer") or {}).get("email") or "").strip().lower()
             if c_em == admin_email_low or o_em == admin_email_low:
                 return True
-    except Exception:  # noqa: S110
-        pass
+    except Exception as exc:
+        logger.debug("Calendar ownership probe failed for %s: %s", calendar_id, exc)
     return False
 
 
