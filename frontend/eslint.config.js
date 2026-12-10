@@ -19,5 +19,11 @@ export default tseslint.config(
       jsxA11y.flatConfigs.recommended,
     ],
     languageOptions: { ecmaVersion: 2022, globals: globals.browser },
+    rules: {
+      // Flags every setState reached from an effect, including loading data from the API on mount or
+      // when a parameter changes, which the React docs allow. Every case in this code is such a load.
+      // Derived state and resets in effects are caught in review instead (feature-review checklist).
+      'react-hooks/set-state-in-effect': 'off',
+    },
   },
 );

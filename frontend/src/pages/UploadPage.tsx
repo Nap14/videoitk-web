@@ -17,7 +17,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { DAYS, LessonModal } from '../components/LessonModal';
+import { LessonModal } from '../components/LessonModal';
+import { DAYS } from '../lib/lessonSlots';
 import { apiFetch, getStoredToken } from '../lib/api';
 import { isPreviewMode } from '../lib/preview/mode';
 import { lmsStatusLabel } from '../lib/statusLabels';
@@ -205,6 +206,82 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     }
   };
 
+  const buildPreview = async (scanned: LocalZoomFolder[], tz: string, keepEdits = false) => {
+    setScanning(true);
+    try {
+      const res = await apiFetch<{ items: PreviewItem[] }>('/api/uploads/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          recording_timezone: tz,
+          folders: scanned.map((f) => ({
+            folder_name: f.folderName,
+            mp4_filename: f.mp4Filename,
+            size_bytes: f.sizeBytes,
+            marker_video_id: f.markerVideoId,
+            file_mtime_ms: f.lastModified ?? null,
+          })),
+        }),
+      });
+
+      const mapped: EditableRow[] = res.items.map((item) => ({
+        ...item,
+        // A course found only by name on a day without that lesson (a move?) is offered, not pre-selected
+        selected: item.status === 'ready' && item.match_source !== 'filename',
+        // Always the dropdown first: a course that is not in the schedule is shown as an extra option.
+        // (Deciding here from `courses` broke on page load: the list was not loaded into this closure yet.)
+        manualCourseMode: false,
+        progress: item.status === 'already_uploaded' ? 100 : 0,
+        liveStatus: '',
+      }));
+      setRows((prev) => {
+        if (!keepEdits) return mapped;
+        // Re-scan after adding a lesson to the schedule: keep courses the teacher already set by hand
+        const prevByFolder = new Map(prev.map((r) => [r.folder_name, r]));
+        return mapped.map((r) => {
+          const old = prevByFolder.get(r.folder_name);
+          if (!old || r.status !== 'unmatched') return r;
+          let next = r;
+          // a date typed by hand for a video whose name has none
+          if (!hasLessonDate(next) && hasLessonDate(old)) {
+            next = {
+              ...next,
+              lesson_date_iso: old.lesson_date_iso,
+              lesson_date_str: old.lesson_date_str,
+              lesson_day_of_week: old.lesson_day_of_week,
+            };
+          }
+          if (!next.course_name && old.course_name.trim()) {
+            next = {
+              ...next,
+              course_name: old.course_name,
+              lms_course_id: old.lms_course_id,
+              thumbnail_id: old.thumbnail_id,
+              manualCourseMode: old.manualCourseMode,
+            };
+          }
+          if (next === r) return r;
+          const ready = Boolean(next.course_name.trim() && next.mp4_filename && hasLessonDate(next));
+          const datePart = next.lesson_date_str.split(' ')[0] || '';
+          return {
+            ...next,
+            youtube_title: ready ? `${next.course_name}/${datePart}${next.part_suffix}` : '',
+            status: ready ? 'ready' : next.status,
+            selected: ready && old.selected,
+          };
+        });
+      });
+      appendLog(
+        `Знайдено записів: ${mapped.length} (готово до заливки: ${
+          mapped.filter((r) => r.status === 'ready').length
+        }, пояс: ${tz})`
+      );
+    } catch (err) {
+      appendLog(`Помилка аналізу папок: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setScanning(false);
+    }
+  };
+
   useEffect(() => {
     void loadLmsCourses();
     (async () => {
@@ -284,82 +361,6 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       document.title = prevTitle;
     };
   }, [running]);
-
-  const buildPreview = async (scanned: LocalZoomFolder[], tz: string, keepEdits = false) => {
-    setScanning(true);
-    try {
-      const res = await apiFetch<{ items: PreviewItem[] }>('/api/uploads/preview', {
-        method: 'POST',
-        body: JSON.stringify({
-          recording_timezone: tz,
-          folders: scanned.map((f) => ({
-            folder_name: f.folderName,
-            mp4_filename: f.mp4Filename,
-            size_bytes: f.sizeBytes,
-            marker_video_id: f.markerVideoId,
-            file_mtime_ms: f.lastModified ?? null,
-          })),
-        }),
-      });
-
-      const mapped: EditableRow[] = res.items.map((item) => ({
-        ...item,
-        // A course found only by name on a day without that lesson (a move?) is offered, not pre-selected
-        selected: item.status === 'ready' && item.match_source !== 'filename',
-        // Always the dropdown first: a course that is not in the schedule is shown as an extra option.
-        // (Deciding here from `courses` broke on page load: the list was not loaded into this closure yet.)
-        manualCourseMode: false,
-        progress: item.status === 'already_uploaded' ? 100 : 0,
-        liveStatus: '',
-      }));
-      setRows((prev) => {
-        if (!keepEdits) return mapped;
-        // Re-scan after adding a lesson to the schedule: keep courses the teacher already set by hand
-        const prevByFolder = new Map(prev.map((r) => [r.folder_name, r]));
-        return mapped.map((r) => {
-          const old = prevByFolder.get(r.folder_name);
-          if (!old || r.status !== 'unmatched') return r;
-          let next = r;
-          // a date typed by hand for a video whose name has none
-          if (!hasLessonDate(next) && hasLessonDate(old)) {
-            next = {
-              ...next,
-              lesson_date_iso: old.lesson_date_iso,
-              lesson_date_str: old.lesson_date_str,
-              lesson_day_of_week: old.lesson_day_of_week,
-            };
-          }
-          if (!next.course_name && old.course_name.trim()) {
-            next = {
-              ...next,
-              course_name: old.course_name,
-              lms_course_id: old.lms_course_id,
-              thumbnail_id: old.thumbnail_id,
-              manualCourseMode: old.manualCourseMode,
-            };
-          }
-          if (next === r) return r;
-          const ready = Boolean(next.course_name.trim() && next.mp4_filename && hasLessonDate(next));
-          const datePart = next.lesson_date_str.split(' ')[0] || '';
-          return {
-            ...next,
-            youtube_title: ready ? `${next.course_name}/${datePart}${next.part_suffix}` : '',
-            status: ready ? 'ready' : next.status,
-            selected: ready && old.selected,
-          };
-        });
-      });
-      appendLog(
-        `Знайдено записів: ${mapped.length} (готово до заливки: ${
-          mapped.filter((r) => r.status === 'ready').length
-        }, пояс: ${tz})`
-      );
-    } catch (err) {
-      appendLog(`Помилка аналізу папок: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setScanning(false);
-    }
-  };
 
   const handlePickFolderModern = async () => {
     try {

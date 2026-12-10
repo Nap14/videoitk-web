@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useId } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
@@ -41,6 +41,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onCalendarUpdated,
   onLmsHealthUpdated,
 }) => {
+  const uid = useId();
   const [name, setName] = useState(user.name);
   const [schoolId, setSchoolId] = useState(user.lms_school_id);
   const [lmsTokenInput, setLmsTokenInput] = useState('');
@@ -386,8 +387,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             <form id="profile-form" onSubmit={handleSaveProfile} className="space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">Ім&apos;я</label>
-                <input
+                <label htmlFor={`${uid}-name`} className="mb-1.5 block text-xs font-medium text-slate-300">Ім&apos;я</label>
+                <input id={`${uid}-name`}
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -396,10 +397,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor={`${uid}-email`} className="mb-1.5 block text-xs font-medium text-slate-300">
                   Пошта акаунту
                 </label>
-                <input
+                <input id={`${uid}-email`}
                   type="email"
                   disabled
                   value={user.email}
@@ -444,11 +445,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             <form id="lms-token-form" onSubmit={handleSaveLmsToken} className="space-y-3">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label htmlFor={`${uid}-lms-token`} className="mb-1.5 block text-xs font-medium text-slate-300">
                   Новий Bearer Token із SendPulse
                 </label>
                 <div className="relative">
-                  <input
+                  <input id={`${uid}-lms-token`}
                     type={showLmsToken ? 'text' : 'password'}
                     value={lmsTokenInput}
                     onChange={(e) => setLmsTokenInput(e.target.value)}
@@ -623,7 +624,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                 <div>
                   <div className="mb-1 flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-300">
+                    <label htmlFor={`${uid}-calendar`} className="text-xs font-medium text-slate-300">
                       Календар із вашими уроками
                     </label>
                     <button
@@ -636,7 +637,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       Оновити список
                     </button>
                   </div>
-                  <select
+                  <select id={`${uid}-calendar`}
                     value={user.calendar.calendar_id || 'primary'}
                     onChange={(e) => void handleSelectCalendar(e.target.value)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
@@ -715,11 +716,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
               {/* Global LMS School ID */}
               <form onSubmit={handleSaveSchoolId} className="space-y-2">
-                <label className="block text-xs font-medium text-slate-300">
+                <label htmlFor={`${uid}-school-id`} className="block text-xs font-medium text-slate-300">
                   SendPulse LMS School ID (спільний для всіх викладачів)
                 </label>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <input
+                  <input id={`${uid}-school-id`}
                     type="text"
                     value={schoolId}
                     onChange={(e) => setSchoolId(e.target.value)}
@@ -752,7 +753,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onSubmit={handleSaveCalendarAdminEmail}
                 className="border-t border-slate-800 pt-4 space-y-2"
               >
-                <label className="block text-xs font-semibold text-slate-200">
+                <label htmlFor={`${uid}-calendar-admin-email`} className="block text-xs font-semibold text-slate-200">
                   Головна адмін-пошта календарів школи
                 </label>
                 <p className="text-[11px] text-slate-400">
@@ -761,7 +762,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   кожного викладача та відсіюються особисті події.
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <input
+                  <input id={`${uid}-calendar-admin-email`}
                     type="email"
                     value={calendarAdminEmail}
                     onChange={(e) => setCalendarAdminEmail(e.target.value)}
@@ -781,7 +782,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {/* Shared Gemini AI API Key */}
               <form onSubmit={handleSaveGeminiKey} className="border-t border-slate-800 pt-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                  <label htmlFor={`${uid}-gemini-key`} className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
                     <Sparkles className="h-3.5 w-3.5 text-violet-400" />
                     Спільний ключ Gemini AI
                   </label>
@@ -801,7 +802,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative flex-1 min-w-[200px]">
-                    <input
+                    <input id={`${uid}-gemini-key`}
                       type={showGeminiKey ? 'text' : 'password'}
                       value={geminiKeyInput}
                       onChange={(e) => setGeminiKeyInput(e.target.value)}

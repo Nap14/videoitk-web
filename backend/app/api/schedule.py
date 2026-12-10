@@ -276,7 +276,7 @@ def import_schedule_endpoint(
     try:
         raw = json.loads(raw_bytes.decode("utf-8"))
     except Exception:
-        raise HTTPException(status_code=400, detail="Файл не є валідним JSON")  # noqa: B904
+        raise HTTPException(status_code=400, detail="Файл не є валідним JSON") from None
 
     if not isinstance(raw, dict):
         raise HTTPException(status_code=400, detail="Очікується словник розкладу по днях тижня")

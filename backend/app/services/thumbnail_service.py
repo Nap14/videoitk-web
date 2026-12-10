@@ -35,7 +35,7 @@ def process_and_store_thumbnail(
         img = Image.open(io.BytesIO(raw_bytes))
         img.load()
     except Exception as exc:
-        raise ValueError(f"Не вдалося відкрити зображення: {exc}")  # noqa: B904
+        raise ValueError(f"Не вдалося відкрити зображення: {exc}") from exc
 
     orig_format = (img.format or "JPEG").upper()
     width, height = img.size

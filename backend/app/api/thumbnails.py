@@ -39,7 +39,7 @@ def thumbnail_image_url(t: Thumbnail) -> str:
     replaced, which busts the browser cache.
     """
     sig = create_purpose_token("thumb", {"tid": t.id}, THUMBNAIL_LINK_TTL_SECONDS)
-    v = hashlib.sha1(t.storage_filename.encode("utf-8")).hexdigest()[:10]  # noqa: S324
+    v = hashlib.sha1(t.storage_filename.encode("utf-8")).hexdigest()[:10]  # noqa: S324 (cache-buster, not security)
     return f"/api/thumbnails/{t.id}/image?v={v}&sig={sig}"
 
 

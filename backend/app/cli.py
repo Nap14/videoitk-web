@@ -192,7 +192,7 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
             for t in tables:
                 if "id" in t.c:
                     dst.execute(text(
-                        f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "  # noqa: S608
+                        f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "  # noqa: S608 (table names from our own metadata, no user input)
                         f"COALESCE((SELECT MAX(id) FROM {t.name}), 1), "
                         f"(SELECT MAX(id) FROM {t.name}) IS NOT NULL)"
                     ))

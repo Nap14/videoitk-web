@@ -57,7 +57,7 @@ def get_current_user(
             raise ValueError("not a session token")
         user_id = int(payload["sub"])
     except Exception:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Сесія недійсна або закінчилась")  # noqa: B904
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Сесія недійсна або закінчилась") from None
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:

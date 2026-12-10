@@ -379,7 +379,7 @@ def preview_scanned_folders(
     rec_tz = safe_zoneinfo(recording_timezone)
     valid_dts += [
         datetime(n.rec_date.year, n.rec_date.month, n.rec_date.day, tzinfo=rec_tz) + offset
-        for n, d in zip(names, rec_dts_by_idx)  # noqa: B905
+        for n, d in zip(names, rec_dts_by_idx, strict=True)
         if d is None and n.rec_date and n.hint
         for offset in (timedelta(hours=0), timedelta(hours=24))
     ]

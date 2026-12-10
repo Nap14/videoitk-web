@@ -122,7 +122,7 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
         setInitializing(false);
       }
     })();
-  }, []);
+  }, [inPreview]);
 
   const handleAuthenticated = (u: UserProfile) => {
     setUser(u);

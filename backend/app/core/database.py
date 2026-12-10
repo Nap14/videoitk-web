@@ -194,8 +194,8 @@ def run_legacy_pre_alembic_migrations() -> None:
                     if r.get("youtube_token_json"):
                         try:
                             save_user_youtube_token(uid, json.loads(r["youtube_token_json"]))
-                        except Exception:  # noqa: S110
-                            pass
+                        except Exception as exc:
+                            logger.warning("Legacy YouTube token of user %s not migrated: %s", uid, exc)
                     if r.get("youtube_channel_title") and not shared_ch_title:
                         shared_ch_title = r["youtube_channel_title"]
                     if r.get("lms_school_id") and not fallback_school_id:
