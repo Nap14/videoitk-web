@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -57,7 +57,10 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   // Slots whose calendar series has ended; `remove` = the teacher agrees to delete it on apply
   const [removedSlots, setRemovedSlots] = useState<(CalendarRemovedSlot & { remove: boolean })[]>([]);
 
+  // Paging weeks quickly starts several requests: only the latest one may fill the table
+  const latestRequest = useRef(0);
   const fetchPreview = async (offset: number, useAi = true) => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setError('');
     try {
@@ -65,6 +68,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         method: 'POST',
         body: JSON.stringify({ week_offset: offset, use_ai: useAi }),
       });
+      if (requestId !== latestRequest.current) return;
       const { items, removed_slots, ...meta } = res;
       setPreviewMeta(meta);
       setRemovedSlots((removed_slots || []).map((s) => ({ ...s, remove: true })));
@@ -76,15 +80,15 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         }))
       );
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(err instanceof Error ? err.message : 'Помилка завантаження подій із Google Calendar');
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     void fetchPreview(weekOffset, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekOffset]);
 
   /**

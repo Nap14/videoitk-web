@@ -1,0 +1,3 @@
+-r requirements.txt
+# dev-only tools, not installed in the Docker image
+ruff>=0.15,<1.0

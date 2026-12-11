@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookmarkCheck, Calendar, Download, Plus, RefreshCw, Upload } from 'lucide-react';
 import { AliasesModal } from '../components/AliasesModal';
-import { DAYS, LessonModal, SaveCancelledError, saveSlotWithConflictPrompt } from '../components/LessonModal';
+import { LessonModal } from '../components/LessonModal';
+import { DAYS, SaveCancelledError, saveSlotWithConflictPrompt } from '../lib/lessonSlots';
 import { CalendarSyncModal } from '../components/CalendarSyncModal';
 import { apiFetch, getStoredToken } from '../lib/api';
 import type {
@@ -312,6 +313,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                     const isOver =
                       dragTarget?.day === day.key && dragTarget?.hour === hourStr;
                     return (
+                      // Mouse shortcut on an empty hour; the «Додати урок» button is the keyboard path
+                      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
                       <div
                         key={hourStr}
                         style={{ height: `${HOUR_HEIGHT}px` }}

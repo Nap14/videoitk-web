@@ -84,6 +84,13 @@ cd backend && .venv/bin/python -m pytest      # backend
 cd e2e && npm install && npm test             # end-to-end, see e2e/README.md
 ```
 
+`scripts/check.sh` runs the whole quality gate: ruff, pytest and Alembic checks for the backend,
+ESLint and the build for the frontend, ESLint and types for e2e, shellcheck and `docker compose config`
+for deployment files. Add `E2E=1` to include the Playwright run, or name parts
+(`scripts/check.sh backend frontend`). Backend linting needs `pip install -r backend/requirements-dev.txt`.
+GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every push and pull request,
+with the backend tests on both SQLite and PostgreSQL.
+
 ## Deployment
 
 Deployment guides are in `deploy/`:

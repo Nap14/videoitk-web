@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useId } from 'react';
 import { Copy, Link2, Trash2, UserPlus } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import type { InviteItem } from '../lib/types';
@@ -28,6 +28,7 @@ function formatDate(iso: string | null): string {
 
 /** Admin-only: registration links (teacher, admin) and preview links. Admin invites: superadmin only. */
 export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin = false }) => {
+  const uid = useId();
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [role, setRole] = useState<InviteRole>('teacher');
   const [email, setEmail] = useState('');
@@ -129,8 +130,8 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
           </div>
         )}
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">Дійсне</label>
-          <select
+          <label htmlFor={`${uid}-days`} className="mb-1 block text-xs font-medium text-slate-300">Дійсне</label>
+          <select id={`${uid}-days`}
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"

@@ -97,8 +97,17 @@ export const ThumbnailsPage: React.FC = () => {
           </label>
         </div>
 
-        {/* Drag & Drop Upload Zone */}
+        {/* Drag & Drop Upload Zone; also a button (click, Enter, Space) that opens the file picker */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-label="Обрати файли обкладинок"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
           onDragOver={(e) => {
             e.preventDefault();
             setDragOver(true);
@@ -112,7 +121,7 @@ export const ThumbnailsPage: React.FC = () => {
             }
           }}
           onClick={() => fileInputRef.current?.click()}
-          className={`mt-5 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition ${
+          className={`mt-5 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
             dragOver
               ? 'border-indigo-500 bg-indigo-500/10'
               : 'border-slate-700 bg-slate-950/60 hover:border-indigo-500/50 hover:bg-slate-950'

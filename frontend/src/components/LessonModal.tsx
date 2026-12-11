@@ -1,17 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useId } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { ApiError, apiFetch } from '../lib/api';
+import { apiFetch } from '../lib/api';
+import { DAYS, SaveCancelledError, saveSlotWithConflictPrompt } from '../lib/lessonSlots';
 import type { LmsCourseOption, ScheduleSlotItem, ThumbnailItem } from '../lib/types';
-
-export const DAYS = [
-  { key: 'Monday', label: 'Понеділок', short: 'Пн' },
-  { key: 'Tuesday', label: 'Вівторок', short: 'Вт' },
-  { key: 'Wednesday', label: 'Середа', short: 'Ср' },
-  { key: 'Thursday', label: 'Четвер', short: 'Чт' },
-  { key: 'Friday', label: "П'ятниця", short: 'Пт' },
-  { key: 'Saturday', label: 'Субота', short: 'Сб' },
-  { key: 'Sunday', label: 'Неділя', short: 'Нд' },
-];
 
 const COLOR_SWATCHES = [
   '#3b82f6',
@@ -23,31 +14,6 @@ const COLOR_SWATCHES = [
   '#8b5cf6',
   '#ef4444',
 ];
-
-export class SaveCancelledError extends Error {}
-
-/**
- * Saves a slot; if another lesson already occupies that exact day/time the backend answers 409
- * and we ask the teacher whether to replace it.
- */
-export async function saveSlotWithConflictPrompt(
-  url: string,
-  method: 'POST' | 'PUT',
-  body: Record<string, unknown>
-): Promise<void> {
-  try {
-    await apiFetch(url, { method, body: JSON.stringify(body) });
-  } catch (err) {
-    if (err instanceof ApiError && err.code === 'slot_conflict') {
-      if (!window.confirm(`${err.message}\n\nСтарий урок буде видалено з розкладу.`)) {
-        throw new SaveCancelledError('cancelled');
-      }
-      await apiFetch(url, { method, body: JSON.stringify({ ...body, overwrite: true }) });
-      return;
-    }
-    throw err;
-  }
-}
 
 export const LessonModal: React.FC<{
   slot?: ScheduleSlotItem;
@@ -83,6 +49,7 @@ export const LessonModal: React.FC<{
   onClose,
   onSaved,
 }) => {
+  const uid = useId();
   const [day, setDay] = useState(slot?.day_of_week || defaultDay);
   const [startTime, setStartTime] = useState(slot?.start_time || defaultTime);
   const [inputTimezone, setInputTimezone] = useState<string>(activeTimezone || 'Europe/Kyiv');
@@ -161,8 +128,8 @@ export const LessonModal: React.FC<{
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">День тижня</label>
-              <select
+              <label htmlFor={`${uid}-day`} className="mb-1 block text-xs font-medium text-slate-300">День тижня</label>
+              <select id={`${uid}-day`}
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -176,8 +143,8 @@ export const LessonModal: React.FC<{
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Час початку</label>
-              <input
+              <label htmlFor={`${uid}-start-time`} className="mb-1 block text-xs font-medium text-slate-300">Час початку</label>
+              <input id={`${uid}-start-time`}
                 type="time"
                 required
                 value={startTime}
@@ -187,10 +154,10 @@ export const LessonModal: React.FC<{
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor={`${uid}-duration`} className="mb-1 block text-xs font-medium text-slate-300">
                 Тривалість (хв)
               </label>
-              <input
+              <input id={`${uid}-duration`}
                 type="number"
                 min={15}
                 max={240}
@@ -244,10 +211,10 @@ export const LessonModal: React.FC<{
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor={`${uid}-course-name`} className="mb-1 block text-xs font-medium text-slate-300">
                 Назва курсу / групи (для YouTube та Плейлиста) *
               </label>
-              <input
+              <input id={`${uid}-course-name`}
                 type="text"
                 required
                 value={courseName}
@@ -258,10 +225,10 @@ export const LessonModal: React.FC<{
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor={`${uid}-lms-course-id`} className="mb-1 block text-xs font-medium text-slate-300">
                 ID курсу в SendPulse LMS
               </label>
-              <input
+              <input id={`${uid}-lms-course-id`}
                 type="text"
                 value={lmsCourseId}
                 onChange={(e) => setLmsCourseId(e.target.value)}
@@ -287,15 +254,15 @@ export const LessonModal: React.FC<{
 
           {/* Visual Thumbnail Picker from teacher's dynamic gallery */}
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <div id={`${uid}-thumbnail`} className="mb-1.5 block text-xs font-medium text-slate-300">
               Обкладинка з вашої галереї
-            </label>
+            </div>
             {thumbnails.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-400">
                 У вас ще немає завантажених обкладинок — додайте їх у вкладці «Мої обкладинки».
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 max-h-44 overflow-y-auto p-1">
+              <div role="group" aria-labelledby={`${uid}-thumbnail`} className="grid grid-cols-3 gap-2 sm:grid-cols-4 max-h-44 overflow-y-auto p-1">
                 <button
                   type="button"
                   onClick={() => setThumbnailId(null)}
@@ -334,8 +301,8 @@ export const LessonModal: React.FC<{
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">Колір картки</label>
-            <div className="flex flex-wrap gap-2">
+            <div id={`${uid}-color`} className="mb-1.5 block text-xs font-medium text-slate-300">Колір картки</div>
+            <div role="group" aria-labelledby={`${uid}-color`} className="flex flex-wrap gap-2">
               {COLOR_SWATCHES.map((c) => (
                 <button
                   key={c}

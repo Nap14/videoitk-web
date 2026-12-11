@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -24,6 +25,8 @@ from app.services.youtube_service import (
     init_resumable_upload,
     proxy_chunk_to_youtube,
 )
+
+logger = logging.getLogger("videoitk.uploads")
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -153,7 +156,8 @@ def init_upload_endpoint(
             origin=origin,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        logger.warning("YouTube upload session failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     rec = UploadRecord(
         user_id=user.id,
@@ -227,7 +231,8 @@ async def upload_chunk_proxy(
         )
     except Exception as exc:
         # Don't mark the record failed here: the browser retries and may still succeed.
-        raise HTTPException(status_code=502, detail=str(exc))
+        logger.warning("YouTube chunk proxy failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     if http_status in (200, 201) and completed_json:
         return {"status": "completed", "video_id": completed_json.get("id")}

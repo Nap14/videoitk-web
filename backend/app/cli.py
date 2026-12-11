@@ -17,7 +17,7 @@ import getpass
 import secrets
 import sys
 
-from app.core.database import SessionLocal, run_migrations
+from app.core.database import SessionLocal, ensure_school_settings_row, run_migrations
 from app.core.security import hash_password, validate_password_strength
 from app.models.entities import User
 from app.services.invite_service import create_invite
@@ -192,10 +192,11 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
             for t in tables:
                 if "id" in t.c:
                     dst.execute(text(
-                        f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "
+                        f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "  # noqa: S608 (table names from our own metadata, no user input)
                         f"COALESCE((SELECT MAX(id) FROM {t.name}), 1), "
                         f"(SELECT MAX(id) FROM {t.name}) IS NOT NULL)"
                     ))
+    ensure_school_settings_row()
     print("✅ Дані скопійовано")
 
 
@@ -235,7 +236,7 @@ def main() -> None:
     cp.set_defaults(fn=cmd_copy_from_sqlite)
 
     args = p.parse_args()
-    run_migrations()
+    run_migrations(seed=args.cmd != "copy-from-sqlite")
     args.fn(args)
 
 
