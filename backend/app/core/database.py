@@ -55,7 +55,7 @@ def _alembic_config():  # type: ignore[no-untyped-def]
     return cfg
 
 
-def run_migrations() -> None:
+def run_migrations(*, seed: bool = True) -> None:
     """
     Brings the database schema to the latest Alembic revision.
     - Fresh DB: creates everything via migrations.
@@ -74,7 +74,8 @@ def run_migrations() -> None:
         command.stamp(cfg, BASELINE_REVISION)
 
     command.upgrade(cfg, "head")
-    _ensure_school_settings_row()
+    if seed:
+        ensure_school_settings_row()
 
     _reencrypt_user_lms_tokens()
     n = reencrypt_secret_files()
@@ -82,7 +83,7 @@ def run_migrations() -> None:
         logger.info("Re-encrypted %d secret file(s) with the current SECRET_ENCRYPTION_KEY", n)
 
 
-def _ensure_school_settings_row() -> None:
+def ensure_school_settings_row() -> None:
     """The single school_settings row is created here, at startup (one process), and not lazily by the
     first requests: on a fresh database several parallel requests raced to insert it and all but one
     failed with a UNIQUE error (500 on login)."""
