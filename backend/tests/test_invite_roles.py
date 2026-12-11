@@ -1,7 +1,9 @@
 """Invite types: teacher / admin (single-use registration) and preview (reusable demo link, no account)."""
 from __future__ import annotations
 
-PASSWORD = "Str0ng-Passw0rd!"
+import secrets
+
+PASSWORD = f"Test{secrets.token_hex(6)}9"  # generated per run, no fixed secret in the repo
 
 
 def _invite(client, headers, **body):  # type: ignore[no-untyped-def]

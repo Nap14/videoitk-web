@@ -152,8 +152,8 @@ def fetch_channel_title(creds: Credentials) -> Optional[str]:
         items = res.get("items", [])
         if items:
             return items[0]["snippet"]["title"]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Could not fetch YouTube channel title: %s", exc)
     return None
 
 

@@ -21,6 +21,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.entities import Invite, User
+from app.services.google_calendar_service import inspect_calendar_status
 from app.services.invite_service import create_invite, find_usable_invite, serialize_invite
 from app.services.lms_service import (
     clean_lms_token,
@@ -28,7 +29,6 @@ from app.services.lms_service import (
     get_school_settings,
     inspect_lms_token,
 )
-from app.services.google_calendar_service import inspect_calendar_status
 from app.services.schedule_matcher import safe_zoneinfo
 from app.services.youtube_service import inspect_youtube_status
 

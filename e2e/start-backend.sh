@@ -11,7 +11,7 @@ rm -rf "$DATA"; mkdir -p "$DATA"
 
 export DATA_DIR="$DATA" DATABASE_URL="sqlite:///$DATA/e2e.db" FRONTEND_DIST="$HERE/../frontend/dist"
 export PUBLIC_BASE_URL="http://127.0.0.1:$PORT" CORS_ORIGINS="http://127.0.0.1:$PORT"
-export GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= DEFAULT_SCHOOL_ID= JWT_SECRET= SECRET_ENCRYPTION_KEY=
+export GOOGLE_CLIENT_ID='' GOOGLE_CLIENT_SECRET='' DEFAULT_SCHOOL_ID='' JWT_SECRET='' SECRET_ENCRYPTION_KEY=''
 
 # The seeded superadmin: credentials from e2e/.env (git-ignored), see .env.example
 if [ -f "$HERE/.env" ]; then set -a; . "$HERE/.env"; set +a; fi

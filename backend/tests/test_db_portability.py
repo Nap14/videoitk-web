@@ -42,7 +42,7 @@ def test_copy_from_sqlite_replace(tmp_path) -> None:
         c.execute(text(f'CREATE DATABASE "{name}"'))
     url = make_url(settings.DATABASE_URL).set(database=name).render_as_string(hide_password=False)
     env = {**os.environ, "DATABASE_URL": url, "DATA_DIR": str(settings.DATA_DIR)}
-    run = lambda *extra: subprocess.run(  # noqa: E731
+    run = lambda *extra: subprocess.run(  # noqa: E731, S603
         [sys.executable, "-m", "app.cli", "copy-from-sqlite", "--source", str(src), *extra],
         env=env, capture_output=True, text=True,
     )
@@ -70,3 +70,25 @@ def test_copy_from_sqlite_replace(tmp_path) -> None:
         with admin.connect() as c:
             c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         admin.dispose()
+
+
+def test_run_migrations_without_seed_leaves_tables_empty(tmp_path) -> None:
+    """copy-from-sqlite relies on run_migrations(seed=False) not pre-populating school_settings."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+
+    from app.core.config import settings
+
+    db_path = tmp_path / "fresh.db"
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db_path}", "DATA_DIR": str(settings.DATA_DIR)}
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-c", "from app.core.database import run_migrations; run_migrations(seed=False)"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    with sqlite3.connect(db_path) as c:
+        assert c.execute("SELECT COUNT(*) FROM school_settings").fetchone()[0] == 0

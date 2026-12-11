@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useId } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -467,6 +467,7 @@ const LmsTokenModal: React.FC<{
   onClose: () => void;
   onSaved: (health: LmsHealth, schoolId: string) => void;
 }> = ({ lmsHealth, initialSchoolId, isAdmin, onClose, onSaved }) => {
+  const uid = useId();
   const [schoolId, setSchoolId] = useState(initialSchoolId || lmsHealth.school_id || '');
   const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -582,10 +583,10 @@ const LmsTokenModal: React.FC<{
         <form onSubmit={handleSaveNewToken} className="space-y-4">
           {isAdmin && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label htmlFor={`${uid}-school-id`} className="mb-1 block text-xs font-medium text-slate-300">
                 ID Школи в SendPulse (School ID)
               </label>
-              <input
+              <input id={`${uid}-school-id`}
                 type="text"
                 value={schoolId}
                 onChange={(e) => setSchoolId(e.target.value)}
@@ -597,7 +598,7 @@ const LmsTokenModal: React.FC<{
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-medium text-slate-300">
+              <label htmlFor={`${uid}-token`} className="text-xs font-medium text-slate-300">
                 Новий токен доступу (Bearer Token)
               </label>
               <button
@@ -623,7 +624,7 @@ const LmsTokenModal: React.FC<{
             )}
 
             <div className="relative">
-              <input
+              <input id={`${uid}-token`}
                 type={showToken ? 'text' : 'password'}
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}

@@ -9,11 +9,11 @@ import pytest
 from app.core.database import SessionLocal
 from app.models.entities import SchoolSettings, User
 from app.services import google_calendar_service, lms_service
-from app.services.google_calendar_service import get_gemini_api_key
 from app.services.calendar_parser import (
     extract_teacher_surname,
     parse_calendar_event_heuristic,
 )
+from app.services.google_calendar_service import get_gemini_api_key
 
 
 @pytest.mark.parametrize(

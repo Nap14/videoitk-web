@@ -4,11 +4,17 @@
   "type": "module",
   "description": "Playwright e2e tests for VideoITK (local only, not deployed)",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "lint": "eslint .",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.10.0",
-    "typescript": "~5.7.2"
+    "eslint": "^9.39.5",
+    "eslint-plugin-playwright": "^2.12.2",
+    "typescript": "~5.7.2",
+    "typescript-eslint": "^8.75.0"
   }
 }

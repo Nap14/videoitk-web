@@ -24,8 +24,8 @@ from app.services.google_calendar_service import (
     apply_calendar_sync,
     build_calendar_oauth_url,
     build_weekly_sync_preview,
-    disconnect_google_calendar,
     calendar_feature_enabled,
+    disconnect_google_calendar,
     exchange_calendar_oauth_code,
     get_effective_calendar_admin_email,
     get_valid_calendar_credentials,
@@ -202,7 +202,7 @@ def start_calendar_oauth(
     try:
         auth_url = build_calendar_oauth_url(redirect_uri=redirect_uri, state=state, code_verifier=verifier)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
@@ -223,7 +223,7 @@ def calendar_oauth_callback(
     try:
         uid = int(payload["uid"])
     except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="Недійсний параметр state")
+        raise HTTPException(status_code=400, detail="Недійсний параметр state") from None
 
     ret = safe_return_url(str(payload.get("ret") or "/"))
     sep = "&" if "?" in ret else "?"
@@ -275,7 +275,7 @@ def get_available_calendars(
         calendars = list_user_calendars(creds, school_admin_email=school_admin_email)
     except Exception as exc:
         logger.exception("Failed to list Google Calendars")
-        raise HTTPException(status_code=502, detail=f"Не вдалося завантажити список календарів: {exc}")
+        raise HTTPException(status_code=502, detail=f"Не вдалося завантажити список календарів: {exc}") from exc
     return {
         "calendars": calendars,
         "selected_calendar_id": user.google_calendar_id or "primary",
@@ -309,10 +309,10 @@ def calendar_sync_preview_endpoint(
     try:
         return build_weekly_sync_preview(db, user, week_offset=req.week_offset, use_ai=req.use_ai)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Google Calendar sync preview failed")
-        raise HTTPException(status_code=502, detail=f"Помилка отримання подій із Google Calendar: {exc}")
+        raise HTTPException(status_code=502, detail=f"Помилка отримання подій із Google Calendar: {exc}") from exc
 
 
 @router.get("/pending")

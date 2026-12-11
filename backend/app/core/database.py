@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from typing import Generator, Iterator
-
 import logging
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Generator, Iterator
 
 from sqlalchemy import Connection, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -56,7 +55,7 @@ def _alembic_config():  # type: ignore[no-untyped-def]
     return cfg
 
 
-def run_migrations() -> None:
+def run_migrations(*, seed: bool = True) -> None:
     """
     Brings the database schema to the latest Alembic revision.
     - Fresh DB: creates everything via migrations.
@@ -75,7 +74,8 @@ def run_migrations() -> None:
         command.stamp(cfg, BASELINE_REVISION)
 
     command.upgrade(cfg, "head")
-    _ensure_school_settings_row()
+    if seed:
+        ensure_school_settings_row()
 
     _reencrypt_user_lms_tokens()
     n = reencrypt_secret_files()
@@ -83,7 +83,7 @@ def run_migrations() -> None:
         logger.info("Re-encrypted %d secret file(s) with the current SECRET_ENCRYPTION_KEY", n)
 
 
-def _ensure_school_settings_row() -> None:
+def ensure_school_settings_row() -> None:
     """The single school_settings row is created here, at startup (one process), and not lazily by the
     first requests: on a fresh database several parallel requests raced to insert it and all but one
     failed with a UNIQUE error (500 on login)."""
@@ -195,8 +195,8 @@ def run_legacy_pre_alembic_migrations() -> None:
                     if r.get("youtube_token_json"):
                         try:
                             save_user_youtube_token(uid, json.loads(r["youtube_token_json"]))
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.warning("Legacy YouTube token of user %s not migrated: %s", uid, exc)
                     if r.get("youtube_channel_title") and not shared_ch_title:
                         shared_ch_title = r["youtube_channel_title"]
                     if r.get("lms_school_id") and not fallback_school_id:

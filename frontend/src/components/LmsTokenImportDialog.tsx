@@ -17,7 +17,9 @@ export const LmsTokenImportDialog: React.FC<{
   const [error, setError] = useState('');
   const valid = looksLikeJwt(token);
   const exp = valid ? jwtExpiry(token) : null;
-  const expired = exp !== null && exp.getTime() <= Date.now();
+  // Checked once, when the dialog opens: render must not read the clock
+  const [openedAt] = useState(() => Date.now());
+  const expired = exp !== null && exp.getTime() <= openedAt;
 
   const handleSave = async () => {
     setSaving(true);
@@ -84,6 +86,7 @@ export const LmsTokenImportDialog: React.FC<{
           {valid && !expired && (
             <button
               type="button"
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- a dialog moves focus to its main action
               autoFocus
               disabled={saving}
               onClick={handleSave}

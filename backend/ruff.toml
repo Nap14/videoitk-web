@@ -1,0 +1,15 @@
+# Lint rules for the backend: `ruff check .` (dev tool, see requirements-dev.txt).
+target-version = "py312"
+line-length = 120
+extend-exclude = ["app/migrations/versions"]
+
+[lint]
+# pyflakes, pycodestyle, bugbear, bandit (security), async pitfalls, import order
+select = ["F", "E", "W", "B", "S", "ASYNC", "I"]
+ignore = [
+  "B008",  # FastAPI's Depends()/Query() in parameter defaults is the intended style
+  "E501",  # long lines: readability is judged in review, not by a counter
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107"]  # asserts and dummy passwords are fine in tests

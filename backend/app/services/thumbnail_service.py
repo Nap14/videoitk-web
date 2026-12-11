@@ -5,7 +5,6 @@ import os
 import re
 import uuid
 from pathlib import Path
-from typing import Tuple
 
 from PIL import Image
 from sqlalchemy.orm import Session
@@ -36,7 +35,7 @@ def process_and_store_thumbnail(
         img = Image.open(io.BytesIO(raw_bytes))
         img.load()
     except Exception as exc:
-        raise ValueError(f"Не вдалося відкрити зображення: {exc}")
+        raise ValueError(f"Не вдалося відкрити зображення: {exc}") from exc
 
     orig_format = (img.format or "JPEG").upper()
     width, height = img.size

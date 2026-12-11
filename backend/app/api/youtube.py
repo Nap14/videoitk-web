@@ -76,7 +76,7 @@ def _read_json_upload(file: UploadFile, label: str) -> Dict[str, Any]:
     try:
         parsed = json.loads(raw.decode("utf-8", errors="replace"))
     except Exception:
-        raise HTTPException(status_code=400, detail=f"Файл {label} не є валідним JSON")
+        raise HTTPException(status_code=400, detail=f"Файл {label} не є валідним JSON") from None
     if not isinstance(parsed, dict):
         raise HTTPException(status_code=400, detail=f"Файл {label} має містити JSON-об'єкт")
     return parsed
@@ -143,7 +143,7 @@ def start_youtube_oauth(
     try:
         auth_url = build_oauth_authorization_url(redirect_uri=redirect_uri, state=state, code_verifier=verifier)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
@@ -161,7 +161,7 @@ def youtube_oauth_callback(
     try:
         uid = int(payload["uid"])
     except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="Недійсний параметр state")
+        raise HTTPException(status_code=400, detail="Недійсний параметр state") from None
     ret = safe_return_url(str(payload.get("ret") or "/"))
     sep = "&" if "?" in ret else "?"
 

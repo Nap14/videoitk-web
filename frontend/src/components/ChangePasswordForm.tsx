@@ -71,6 +71,7 @@ export const ChangePasswordForm: React.FC = () => {
       <div className="text-xs font-semibold text-slate-200">Змінити пароль</div>
       <input
         type="password"
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- the form opens on the user's click, focus follows it
         autoFocus
         autoComplete="current-password"
         required
