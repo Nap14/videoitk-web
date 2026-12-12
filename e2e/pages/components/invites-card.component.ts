@@ -2,7 +2,7 @@ import type { Locator } from '@playwright/test';
 
 export type InviteType = 'Викладач' | 'Адміністратор' | 'Перегляд (без логіну)';
 
-/** «Запрошення» card in Settings (admins): create registration and preview links. */
+/** «Запрошення» card in «Керування»: create registration and preview links. */
 export class InvitesCard {
   readonly type: Locator;
   readonly email: Locator;

@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { AdminPage } from './admin.page';
 import { NavBar } from './components/nav-bar.component';
 import { PreviewBanner } from './components/preview-banner.component';
 import { HistoryPage } from './history.page';
@@ -15,6 +16,7 @@ export class App {
   readonly login: LoginPage;
   readonly upload: UploadPage;
   readonly history: HistoryPage;
+  readonly admin: AdminPage;
   readonly stats: StatsPage;
   readonly schedule: SchedulePage;
   readonly thumbnails: ThumbnailsPage;
@@ -30,6 +32,7 @@ export class App {
     this.login = new LoginPage(page);
     this.upload = new UploadPage(page);
     this.history = new HistoryPage(page);
+    this.admin = new AdminPage(page);
     this.stats = new StatsPage(page);
     this.schedule = new SchedulePage(page);
     this.thumbnails = new ThumbnailsPage(page);
@@ -89,8 +92,14 @@ export class App {
     return this.settings;
   }
 
+  async goToAdmin(): Promise<AdminPage> {
+    await this.nav.open('Керування');
+    await this.admin.waitUntilLoaded();
+    return this.admin;
+  }
+
   async goToStats(): Promise<StatsPage> {
-    await this.nav.open('Статистика');
+    await (await this.goToAdmin()).openSection('Статистика');
     await this.stats.waitUntilLoaded();
     return this.stats;
   }

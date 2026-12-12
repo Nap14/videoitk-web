@@ -36,7 +36,7 @@ export class AuthController extends BaseController {
   }
 
   /** Single-use invite (admin/superadmin). Returns the raw token. */
-  async createInvite(email: string): Promise<string> {
-    return (await this.json<{ token: string }>('POST', '/api/auth/invites', { email })).token;
+  async createInvite(email: string, role: 'teacher' | 'admin' = 'teacher'): Promise<string> {
+    return (await this.json<{ token: string }>('POST', '/api/auth/invites', { email, role })).token;
   }
 }

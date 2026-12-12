@@ -34,6 +34,7 @@ import {
 import { formatBytes } from '../lib/timezones';
 import type {
   CourseOption,
+  GradebookTarget,
   LmsCourseOption,
   LmsHealth,
   PreviewItem,
@@ -48,6 +49,11 @@ interface UploadPageProps {
   onLmsHealthChange: (health: LmsHealth) => void;
   /** The page stays mounted while other tabs are open (an upload must survive that); false = hidden. */
   active?: boolean;
+  /** Gradebook connected: an «Оцінки» button next to uploaded lessons */
+  gradebookEnabled?: boolean;
+  onOpenGradebook?: (target: GradebookTarget) => void;
+  /** A lesson topic was written to the gradebook (refresh the reminders) */
+  onGradebookChanged?: () => void;
 }
 
 interface EditableRow extends PreviewItem {
@@ -166,6 +172,9 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   activeTimezone,
   onLmsHealthChange,
   active = true,
+  gradebookEnabled = false,
+  onOpenGradebook,
+  onGradebookChanged,
 }) => {
   const previewMode = isPreviewMode();
   const [mode, setMode] = useState<'1' | '2' | '3'>('1');
@@ -189,6 +198,20 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [manualLmsRows, setManualLmsRows] = useState<string[]>([]);
 
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
+
+  // «Оцінки» next to an uploaded lesson: opens the gradebook on that course and date
+  const gradebookButton = (row: PreviewItem) =>
+    gradebookEnabled && onOpenGradebook && row.course_name.trim() ? (
+      <button
+        type="button"
+        onClick={() => onOpenGradebook({ course_name: row.course_name.trim(), target_date: row.lesson_date_iso || undefined })}
+        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+        title="Відкрити журнал оцінок цього заняття"
+      >
+        <FileSpreadsheet className="h-3 w-3" />
+        Оцінки
+      </button>
+    ) : null;
 
   const appendLog = (msg: string) => {
     const ts = new Date().toLocaleTimeString('uk-UA', { hour12: false });
@@ -614,6 +637,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
       const compRes = await apiFetch<{
         record: UploadRecordItem;
         lms_health: LmsHealth;
+        gradebook_topic_synced?: boolean;
       }>(`/api/uploads/${initRes.record_id}/complete`, {
         method: 'POST',
         body: JSON.stringify({
@@ -653,6 +677,10 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           cleanupNote ? ` | ${cleanupNote}` : ''
         }`
       );
+      if (compRes.gradebook_topic_synced) {
+        appendLog('📊 Тему автоматично записано в Google Sheets');
+        onGradebookChanged?.();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       updateRowField(idx, 'uploadError', msg);
@@ -1391,6 +1419,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                                       >
                                         YouTube <ExternalLink className="h-3 w-3" />
                                       </a>
+                                      {gradebookButton(row)}
                                     </div>
                                   ) : (
                                     <div className="flex flex-wrap items-center gap-3">
@@ -1404,6 +1433,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                                         YouTube
                                         <ExternalLink className="h-3 w-3" />
                                       </a>
+                                      {gradebookButton(row)}
 
                                       <div className="relative inline-flex items-center gap-1">
                                         <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
@@ -1554,6 +1584,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
           activeTimezone={activeTimezone}
           thumbnails={thumbnails}
           lmsCourses={lmsCourses}
+          gradebookEnabled={gradebookEnabled}
           onClose={() => setAddingLesson(null)}
           onSaved={async () => {
             appendLog(`Додано в розклад: ${dayLabel(addingLesson.dayOfWeek)} — «${addingLesson.hint || addingLesson.defaultTime}»`);

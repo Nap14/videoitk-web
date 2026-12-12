@@ -101,7 +101,7 @@ export const StatsPage: React.FC = () => {
         <div className="flex items-center gap-3">
           <BarChart3 className="h-6 w-6 text-indigo-400" />
           <div>
-            <h1 className="text-lg font-bold text-white">Статистика використання</h1>
+            <h2 className="text-lg font-bold text-white">Статистика використання</h2>
             <p className="text-xs text-slate-400">Видно лише суперадміну. Лише лічильники й дати, без вмісту відео й токенів.</p>
           </div>
         </div>

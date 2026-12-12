@@ -46,13 +46,13 @@ e2e/
   pages/                  Page Objects
     app.ts                App: зберігач усіх сторінок + навігація між ними
     base.page.ts          BasePage: навігація + heading «сторінка завантажилась»
-    login.page.ts, upload.page.ts, history.page.ts, stats.page.ts,
+    login.page.ts, upload.page.ts, history.page.ts, stats.page.ts, admin.page.ts,
     schedule.page.ts, thumbnails.page.ts, settings.page.ts
     components/           компоненти, що повторюються
       nav-bar.component.ts    вкладки в шапці
       table.component.ts      будь-яка таблиця: rowWith(text)
       upload-row.component.ts рядок відео на «Завантаженні»
-      invites-card.component.ts  картка «Запрошення» в налаштуваннях
+      invites-card.component.ts  картка «Запрошення» в «Керуванні»
       preview-banner.component.ts банер режиму перегляду
   fixtures/
     index.ts              `test` і `expect` для всіх спеків
