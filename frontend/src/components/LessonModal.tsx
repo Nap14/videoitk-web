@@ -1,8 +1,8 @@
-import React, { useState, useId } from 'react';
+import React, { useEffect, useState, useId } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { DAYS, SaveCancelledError, saveSlotWithConflictPrompt } from '../lib/lessonSlots';
-import type { LmsCourseOption, ScheduleSlotItem, ThumbnailItem } from '../lib/types';
+import type { GradebookTabsResponse, LmsCourseOption, ScheduleSlotItem, ThumbnailItem } from '../lib/types';
 
 const COLOR_SWATCHES = [
   '#3b82f6',
@@ -34,6 +34,8 @@ export const LessonModal: React.FC<{
   activeTimezone: string;
   thumbnails: ThumbnailItem[];
   lmsCourses: LmsCourseOption[];
+  /** Gradebook connected: pick the Google Sheets tab of this course (saved on all its slots) */
+  gradebookEnabled?: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }> = ({
@@ -46,6 +48,7 @@ export const LessonModal: React.FC<{
   activeTimezone,
   thumbnails,
   lmsCourses,
+  gradebookEnabled = false,
   onClose,
   onSaved,
 }) => {
@@ -62,6 +65,26 @@ export const LessonModal: React.FC<{
   const [color, setColor] = useState(slot?.color || defaults?.color || '#3b82f6');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // LMS course: a dropdown of the teacher's LMS courses by default, a text field on request
+  const [manualLms, setManualLms] = useState(false);
+  // Gradebook tab picked here; null = not touched, the course keeps its binding
+  const [gbChoice, setGbChoice] = useState<string | null>(null);
+  // null until the spreadsheet's tabs are loaded: the binding is only sent once the teacher could see it
+  const [gbInfo, setGbInfo] = useState<GradebookTabsResponse | null>(null);
+
+  useEffect(() => {
+    if (!gradebookEnabled) return;
+    apiFetch<GradebookTabsResponse>('/api/gradebook/tabs')
+      .then(setGbInfo)
+      .catch(() => setGbInfo(null));
+  }, [gradebookEnabled]);
+
+  const gbTabs = (gbInfo?.tabs || []).filter((t) => !t.is_service).map((t) => t.title);
+  const gbCourse = gbInfo?.courses.find((c) => c.course_name === courseName.trim());
+  const gbSuggested = gbCourse?.suggested_tab || null;
+  // The binding belongs to the course: show the tab of the course typed above. A name that is not in the
+  // schedule yet is a rename, and the server keeps this slot's tab for it
+  const gbTab = gbChoice ?? (gbCourse ? gbCourse.sheet_tab : slot?.gradebook_sheet_tab || '');
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,6 +101,7 @@ export const LessonModal: React.FC<{
         thumbnail_id: thumbnailId,
         color,
         ...(!slot && nameHint ? { name_hint: nameHint } : {}),
+        ...(gbChoice !== null ? { gradebook_sheet_tab: gbChoice } : {}),
       };
       if (slot) {
         await saveSlotWithConflictPrompt(`/api/schedule/${slot.id}`, 'PUT', payload);
@@ -209,7 +233,7 @@ export const LessonModal: React.FC<{
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
             <div>
               <label htmlFor={`${uid}-course-name`} className="mb-1 block text-xs font-medium text-slate-300">
                 Назва курсу / групи (для YouTube та Плейлиста) *
@@ -220,37 +244,90 @@ export const LessonModal: React.FC<{
                 value={courseName}
                 onChange={(e) => setCourseName(e.target.value)}
                 placeholder="Напр: Roblox/пн-ср/Шевченко"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+                className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500"
               />
             </div>
 
             <div>
               <label htmlFor={`${uid}-lms-course-id`} className="mb-1 block text-xs font-medium text-slate-300">
-                ID курсу в SendPulse LMS
+                Курс у SendPulse LMS
               </label>
-              <input id={`${uid}-lms-course-id`}
-                type="text"
-                value={lmsCourseId}
-                onChange={(e) => setLmsCourseId(e.target.value)}
-                placeholder="Напр: 10203"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500"
-              />
-              {lmsCourses.length > 0 && (
-                <select
-                  value={lmsCourses.some((c) => c.id === lmsCourseId) ? lmsCourseId : ''}
-                  onChange={(e) => setLmsCourseId(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
-                >
-                  <option value="">— Або оберіть зі списку курсів LMS ({lmsCourses.length}) —</option>
-                  {lmsCourses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.id})
-                    </option>
-                  ))}
-                </select>
+              {lmsCourses.length > 0 && !manualLms ? (
+                (() => {
+                  const current = lmsCourses.find((c) => c.id === lmsCourseId);
+                  return (
+                    <select
+                      id={`${uid}-lms-course-id`}
+                      value={lmsCourseId}
+                      title={current ? `${current.name} (${current.id})` : lmsCourseId || 'Курс у LMS'}
+                      onChange={(e) => {
+                        if (e.target.value === '__MANUAL__') setManualLms(true);
+                        else setLmsCourseId(e.target.value);
+                      }}
+                      className={`h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm ${
+                        lmsCourseId ? 'text-white' : 'text-slate-500'
+                      }`}
+                    >
+                      <option value="">— Курс у LMS —</option>
+                      {lmsCourseId && !current && <option value={lmsCourseId}>ID {lmsCourseId} (немає в списку)</option>}
+                      {lmsCourses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.id})
+                        </option>
+                      ))}
+                      <option value="__MANUAL__">✏️ Ввести ID вручну...</option>
+                    </select>
+                  );
+                })()
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id={`${uid}-lms-course-id`}
+                    type="text"
+                    value={lmsCourseId}
+                    onChange={(e) => setLmsCourseId(e.target.value)}
+                    placeholder="Напр: 10203"
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-white placeholder-slate-500"
+                  />
+                  {lmsCourses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setManualLms(false)}
+                      title="Обрати зі списку курсів LMS"
+                      className="h-10 rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-xs text-slate-300 hover:text-white"
+                    >
+                      Список
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
+
+          {gradebookEnabled && gbInfo && (
+            <div>
+              <label htmlFor={`${uid}-gbtab`} className="mb-1 block text-xs font-medium text-slate-300">
+                Вкладка журналу оцінок (Google Sheets)
+              </label>
+              <select
+                id={`${uid}-gbtab`}
+                value={gbTab}
+                onChange={(e) => setGbChoice(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                <option value="">{gbSuggested ? `— не прив'язано (схоже: ${gbSuggested})` : "— не прив'язано"}</option>
+                {gbTab && !gbTabs.includes(gbTab) && <option value={gbTab}>{gbTab} (немає в таблиці)</option>}
+                {gbTabs.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Застосовується до всіх занять курсу «{courseName.trim() || '…'}» (напр. пн і ср однієї групи).
+              </p>
+            </div>
+          )}
 
           {/* Visual Thumbnail Picker from teacher's dynamic gallery */}
           <div>

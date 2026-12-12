@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
 from app.core.security import hash_password, login_rate_limiter  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.entities import User  # noqa: E402
+from app.models.entities import User, UserFeature  # noqa: E402
 
 DEFAULT_PASSWORD = "password123"
 
@@ -65,3 +65,16 @@ def make_user(client: TestClient) -> Callable[..., Dict[str, str]]:
         return {"Authorization": f"Bearer {r.json()['access_token']}", "X-Test-Email": email}
 
     return _make
+
+
+@pytest.fixture
+def grant_feature() -> Callable[[Dict[str, str], str], None]:
+    """Turns a feature on for an account, like the superadmin does in «Керування»."""
+
+    def _grant(hdr: Dict[str, str], key: str) -> None:
+        with SessionLocal() as db:
+            user = db.query(User).filter(User.email == hdr["X-Test-Email"]).one()
+            db.add(UserFeature(user_id=user.id, feature=key))
+            db.commit()
+
+    return _grant

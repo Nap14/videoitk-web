@@ -5,7 +5,14 @@
  *   own static files   → passed through
  * Shapes follow the real API (backend/app/api/*); anything not imitated answers 403 with a clear message.
  */
-import type { CalendarStatus, CalendarSyncPreviewItem, UploadRecordItem, UserProfile, YoutubeStatus } from '../types';
+import type {
+  CalendarStatus,
+  CalendarSyncPreviewItem,
+  GradebookStatus,
+  UploadRecordItem,
+  UserProfile,
+  YoutubeStatus,
+} from '../types';
 import { COLORS, createDemoState, demoThumbnail, lmsHealth, lmsWorks, SCHOOL_TZ, type DemoState, type TokenState } from './demoData';
 import { matchFolders, type ScannedFolder } from './matcher';
 import { PREVIEW_CHANGED_EVENT } from './mode';
@@ -53,6 +60,9 @@ function calendarStatus(): CalendarStatus {
   };
 }
 
+// The demo teacher is not a superadmin: the gradebook is off, as for a real teacher
+const GRADEBOOK_OFF: GradebookStatus = { feature_enabled: false, autofill_enabled: false, connected: false };
+
 function user(): UserProfile {
   return {
     id: 0,
@@ -66,6 +76,7 @@ function user(): UserProfile {
     lms_health: lmsHealth(state),
     youtube: youtubeStatus(),
     calendar: calendarStatus(),
+    gradebook: GRADEBOOK_OFF,
     created_at: new Date().toISOString(),
   };
 }
@@ -412,6 +423,8 @@ on('DELETE', /^\/api\/uploads$/, () => {
 on('POST', /^\/api\/uploads\/(\d+)\/fail$/, () => ({ ok: true }));
 
 on('GET', /^\/api\/calendar\/status$/, () => calendarStatus());
+on('GET', /^\/api\/gradebook\/status$/, () => GRADEBOOK_OFF);
+on('GET', /^\/api\/gradebook\/reminders$/, () => ({ total_debts: 0, by_course: {}, items: [] }));
 on('GET', /^\/api\/calendar\/calendars$/, () => ({
   calendars: state.calendar.connected
     ? [

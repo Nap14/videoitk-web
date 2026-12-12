@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
@@ -11,9 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entities import SchoolSettings, User
+from app.models.entities import SchoolSettings, UploadRecord, User
 
 YELLOW_WARNING_SECONDS = 2 * 3600  # Warn yellow when <= 2 hours left on token
+
+logger = logging.getLogger("videoitk.lms")
 
 
 def get_school_settings(db: Session) -> SchoolSettings:
@@ -597,3 +601,98 @@ class SendPulseLmsClient:
             if isinstance(payload.get(key), list):
                 return payload[key], total
         return [], total
+
+
+# --- Lesson topics (gradebook) ----------------------------------------------------------------
+
+# A full date anywhere ("30.11.26", "30.11.2026."), or a short "30.11" only at the very start: a short
+# pattern anywhere would also eat version numbers like "Game Space 2.0".
+_FULL_DATE_RE = re.compile(r"(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?![\d])\.?")
+_LEADING_SHORT_DATE_RE = re.compile(r"^\s*\d{1,2}\.\d{1,2}(?![\d])\.?")
+_EDGE_PUNCT = " \t.,:;-–—|/"
+
+
+def extract_lesson_topic(raw_lesson_name: str) -> str:
+    """
+    "30.11.26 Бонус стрибка та невразливості" -> "Бонус стрибка та невразливості"
+    "30.11.26. Робота зі скриптами" -> "Робота зі скриптами"
+    "У10. 25.11.26 Двері та ключі" -> "У10. Двері та ключі"
+    """
+    s = (raw_lesson_name or "").strip()
+    if not s:
+        return ""
+    cleaned, n = _FULL_DATE_RE.subn(" ", s, count=1)
+    if not n:
+        cleaned = _LEADING_SHORT_DATE_RE.sub(" ", s, count=1)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return cleaned.strip(_EDGE_PUNCT).strip()
+
+
+def _lesson_name_has_date(name: str, d: date) -> bool:
+    for frag in (d.strftime("%d.%m.%y"), d.strftime("%d.%m.%Y")):
+        if re.search(r"(?<![\d])" + re.escape(frag) + r"(?![\d])", name):
+            return True
+    return False
+
+
+def _topics_from_upload_records(
+    db: Session, user: User, course_name: str, lms_course_id: str, wanted: List[date]
+) -> Dict[str, str]:
+    q = db.query(UploadRecord).filter(UploadRecord.user_id == user.id, UploadRecord.lms_lesson_name.isnot(None))
+    if lms_course_id:
+        q = q.filter((UploadRecord.lms_course_id == lms_course_id) | (UploadRecord.course_name == course_name))
+    else:
+        q = q.filter(UploadRecord.course_name == course_name)
+    by_label = {d.strftime("%d.%m.%Y"): d for d in wanted}
+    out: Dict[str, str] = {}
+    for rec in q.order_by(UploadRecord.id.desc()).limit(500).all():
+        d = by_label.get((rec.lesson_date_str or "").strip()[:10])
+        if d is None or d.isoformat() in out:
+            continue
+        topic = extract_lesson_topic(rec.lms_lesson_name or "")
+        if topic:
+            out[d.isoformat()] = topic
+    return out
+
+
+def resolve_topics_for_dates(
+    db: Session,
+    user: User,
+    course_name: str,
+    lms_course_id: str,
+    dates: List[date],
+) -> Dict[str, str]:
+    """
+    Lesson topics for the given dates: {"2026-11-30": "Бонус стрибка та невразливості"}.
+    One SendPulse request for the whole course; dates it misses (or every date, when the LMS token has
+    expired) come from the lesson names already saved on this teacher's uploads.
+    """
+    wanted = sorted(set(dates))
+    if not wanted:
+        return {}
+    out: Dict[str, str] = {}
+    school_id = get_effective_school_id(db, user)
+    token = user.lms_token
+    if lms_course_id and school_id and token:
+        try:
+            sections = SendPulseLmsClient(token).get_lessons(school_id, lms_course_id)
+            for sec in sections:
+                if not isinstance(sec, dict):
+                    continue
+                for les in sec.get("lessons", []) or []:
+                    name = str((les or {}).get("name") or "") if isinstance(les, dict) else ""
+                    if not name:
+                        continue
+                    for d in wanted:
+                        if d.isoformat() not in out and _lesson_name_has_date(name, d):
+                            topic = extract_lesson_topic(name)
+                            if topic:
+                                out[d.isoformat()] = topic
+        except Exception as exc:  # expired token, network: fall back to saved lesson names
+            logger.info("LMS topics for course %s unavailable: %s", lms_course_id, exc)
+
+    missing = [d for d in wanted if d.isoformat() not in out]
+    if missing:
+        for k, v in _topics_from_upload_records(db, user, course_name, lms_course_id, missing).items():
+            out.setdefault(k, v)
+    return out

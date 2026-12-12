@@ -75,6 +75,8 @@ To connect YouTube and Google Calendar, create an OAuth client of type "Web appl
 
 - put its ID and secret in `.env` (they cannot be changed from the website);
 - add `https://<your-domain>/api/youtube/oauth/callback` as an authorized redirect URI;
+- for the gradebook (Google Sheets), enable the **Google Sheets API** and also add
+  `https://<your-domain>/api/gradebook/oauth/callback`;
 - add your domain as an authorized JavaScript origin.
 
 ## Tests

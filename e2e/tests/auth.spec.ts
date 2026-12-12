@@ -8,7 +8,7 @@ test.describe('Вхід', () => {
 
     await app.upload.waitUntilLoaded();
     await expect(app.page.getByText(teacher.name).first()).toBeVisible();
-    await expect(app.nav.tab('Статистика')).toHaveCount(0); // superadmin-only
+    await expect(app.nav.tab('Керування')).toHaveCount(0); // admins only
   });
 
   test('a wrong password is refused', async ({ app }) => {

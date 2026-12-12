@@ -19,7 +19,7 @@ export interface YoutubeStatus {
 }
 
 export interface CalendarStatus {
-  /** Feature flag: Google Calendar sync is visible only to the superadmin for now. */
+  /** Opened per account by the superadmin in «Керування». */
   feature_enabled: boolean;
   connected: boolean;
   has_client_secret: boolean;
@@ -130,6 +130,8 @@ export interface UserProfile {
   lms_health: LmsHealth;
   youtube: YoutubeStatus;
   calendar: CalendarStatus;
+  /** Absent in old cached responses. */
+  gradebook?: GradebookStatus;
   created_at: string | null;
 }
 
@@ -164,6 +166,8 @@ export interface ScheduleSlotItem {
   thumbnail_id: number | null;
   thumbnail_name: string | null;
   color: string;
+  /** Google Sheets gradebook tab bound to this course ("" when not bound) */
+  gradebook_sheet_tab?: string;
 }
 
 export interface CourseOption {
@@ -240,4 +244,139 @@ export interface InviteItem {
   expires_at: string | null;
   used_at: string | null;
   used_by_user_id: number | null;
+}
+
+// --- Gradebook (Google Sheets) ---
+
+export interface GradebookStatus {
+  /** Opened per account by the superadmin in «Керування». */
+  feature_enabled: boolean;
+  /** Bulk autofill is opened separately, and only together with the gradebook. */
+  autofill_enabled: boolean;
+  connected: boolean;
+  has_client_secret?: boolean;
+  spreadsheet_id?: string;
+  spreadsheet_title?: string | null;
+  spreadsheet_url?: string;
+  account_email?: string | null;
+  redirect_uri_hint?: string | null;
+}
+
+export interface GradebookTabOption {
+  sheet_id: number;
+  title: string;
+  index: number;
+  is_service: boolean;
+}
+
+export interface GradebookCourseBinding {
+  course_name: string;
+  sheet_tab: string;
+  tab_exists: boolean;
+  suggested_tab: string | null;
+  suggestions: { title: string; score: number }[];
+}
+
+export interface GradebookTabsResponse {
+  spreadsheet_id: string;
+  spreadsheet_title: string;
+  spreadsheet_url: string;
+  tabs: GradebookTabOption[];
+  courses: GradebookCourseBinding[];
+}
+
+export interface GradebookLessonColumn {
+  class_col: number;
+  extra_col: number | null;
+  date_label: string;
+  date_iso: string | null;
+  topic: string;
+}
+
+export interface GradebookCell {
+  attended: boolean;
+  class_grade: number | null;
+  /** A value that is not 1..5 (shown read-only) */
+  class_raw: string;
+  extra_grade: number | null;
+  extra_raw: string;
+}
+
+export interface GradebookStudentRow {
+  row_idx: number;
+  number: string;
+  name: string;
+  total_score: string;
+  average: number | null;
+  /** by GradebookLessonColumn.class_col */
+  cells: Record<string, GradebookCell>;
+}
+
+export interface GradebookDebt {
+  course_name: string;
+  sheet_tab: string;
+  class_col: number;
+  date_label: string;
+  date_iso: string | null;
+  kinds: ('missing_topic' | 'missing_grades' | 'unmarked')[];
+  missing_grades: number;
+  message: string;
+}
+
+export interface GradebookViewResponse {
+  course_name: string;
+  spreadsheet_id: string;
+  spreadsheet_title: string;
+  spreadsheet_url: string;
+  tabs: GradebookTabOption[];
+  suggested_tab: string | null;
+  lms_course_id: string;
+  has_slots: boolean;
+  sheet_tab: string;
+  tab_bound: boolean;
+  tab: {
+    title: string;
+    sheet_id: number;
+    green_hex: string;
+    lessons: GradebookLessonColumn[];
+    students: GradebookStudentRow[];
+  } | null;
+  focus_index?: number;
+  /** ISO date -> topic found in SendPulse LMS (or saved upload records) */
+  topic_suggestions?: Record<string, string>;
+  ignored_dates?: string[];
+  debts?: GradebookDebt[];
+  today?: string;
+}
+
+export interface GradebookReminderSummary {
+  total_debts: number;
+  by_course: Record<string, number>;
+  items: GradebookDebt[];
+  error?: string;
+}
+
+/** One proposed change shown in the gradebook grid before saving (autofill now, video analysis later). */
+export interface GradeCellProposal {
+  row_idx: number;
+  class_col: number;
+  student_name: string;
+  date_label: string;
+  attended?: boolean;
+  class_grade?: number;
+  extra_grade?: number;
+  source?: 'manual' | 'autofill' | 'video_ai';
+  comment?: string | null;
+}
+
+export interface GradebookAutofillPreviewResponse {
+  sheet_tab: string;
+  cell_proposals: GradeCellProposal[];
+  topic_proposals: { class_col: number; date_label: string; topic: string; source?: string }[];
+}
+
+/** Where to open the gradebook popup: a course and (optionally) a lesson date YYYY-MM-DD. */
+export interface GradebookTarget {
+  course_name: string;
+  target_date?: string;
 }
