@@ -78,8 +78,10 @@ test.describe('Режим перегляду', () => {
     await expect(app.login.submit).toBeVisible();
   });
 
-  test('an admin creates a preview link in Settings', async ({ asSuperadmin }) => {
-    const invites = (await asSuperadmin.goToSettings()).invites;
+  test('an admin creates a preview link in «Керування»', async ({ asSuperadmin }) => {
+    const admin = await asSuperadmin.goToAdmin();
+    await admin.openSection('Запрошення');
+    const invites = admin.invites;
 
     await invites.type.selectOption({ label: 'Перегляд (без логіну)' });
     await expect(invites.email).toHaveCount(0); // not tied to an address

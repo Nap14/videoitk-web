@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState, useId } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
   Calendar,
   CheckCircle2,
   Clock,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Globe,
   HelpCircle,
   History,
@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Rocket,
   Settings as SettingsIcon,
+  ShieldCheck,
   Video,
   Youtube,
   X,
@@ -27,10 +28,11 @@ import {
   getAllSupportedTimezones,
   POPULAR_TIMEZONES,
 } from '../lib/timezones';
-import type { LmsHealth, UserProfile } from '../lib/types';
+import { formatIsoDate } from '../lib/gradebook';
+import type { GradebookReminderSummary, GradebookTarget, LmsHealth, UserProfile } from '../lib/types';
 import { LmsBookmarkletHelp } from './LmsBookmarkletHelp';
 
-export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings' | 'stats';
+export type NavTabKey = 'upload' | 'schedule' | 'thumbnails' | 'history' | 'settings' | 'admin';
 
 interface HeaderBarProps {
   user: UserProfile;
@@ -40,6 +42,10 @@ interface HeaderBarProps {
   onUpdateLmsHealth: (health: LmsHealth, newSchoolId?: string) => void;
   onNavigateTab: (tab: NavTabKey) => void;
   onLogout: () => void;
+  /** null when the gradebook is off or not connected: no icon at all */
+  gradebookReminders?: GradebookReminderSummary | null;
+  onRefreshGradebookReminders?: () => void;
+  onOpenGradebook?: (target: GradebookTarget) => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -50,10 +56,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onUpdateLmsHealth,
   onNavigateTab,
   onLogout,
+  gradebookReminders,
+  onRefreshGradebookReminders,
+  onOpenGradebook,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
   const [showTzModal, setShowTzModal] = useState(false);
   const [showLmsModal, setShowLmsModal] = useState(false);
+  const [showGradebookDebts, setShowGradebookDebts] = useState(false);
 
   const browserTz = useMemo(() => detectBrowserTimezone(), []);
   const tzMismatch = browserTz && browserTz !== activeTimezone;
@@ -127,8 +137,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     { id: 'thumbnails', label: 'Обкладинки', icon: <ImageIcon className="h-4 w-4 shrink-0" /> },
     { id: 'history', label: 'Історія', icon: <History className="h-4 w-4 shrink-0" /> },
     { id: 'settings', label: 'Налаштування', icon: <SettingsIcon className="h-4 w-4 shrink-0" /> },
-    ...(user.is_superadmin
-      ? [{ id: 'stats' as const, label: 'Статистика', icon: <BarChart3 className="h-4 w-4 shrink-0" /> }]
+    ...(user.is_admin
+      ? [{ id: 'admin' as const, label: 'Керування', icon: <ShieldCheck className="h-4 w-4 shrink-0" /> }]
       : []),
   ];
 
@@ -214,6 +224,40 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 }`}
               />
             </button>
+
+            {/* Gradebook debts: green dot = all filled in, amber = could not check, a number = lessons with something missing */}
+            {gradebookReminders && (
+              <button
+                type="button"
+                onClick={() => setShowGradebookDebts(true)}
+                title={
+                  gradebookReminders.total_debts > 0
+                    ? `Журнал: незаповнених занять — ${gradebookReminders.total_debts}`
+                    : gradebookReminders.error
+                      ? `Журнал не перевірено: ${gradebookReminders.error}`
+                      : 'Журнал оцінок: усе заповнено'
+                }
+                aria-label="Нагадування по журналу"
+                className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+                  gradebookReminders.total_debts > 0 || gradebookReminders.error
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-slate-800 bg-slate-900/90 text-emerald-400 hover:border-slate-700'
+                }`}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                {gradebookReminders.total_debts > 0 ? (
+                  <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-slate-950">
+                    {gradebookReminders.total_debts > 9 ? '9+' : gradebookReminders.total_debts}
+                  </span>
+                ) : (
+                  <span
+                    className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 ${
+                      gradebookReminders.error ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                )}
+              </button>
+            )}
 
             {/* Small LMS Icon with Circular Shrinking Progress Ring */}
             <button
@@ -302,6 +346,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         />
       )}
 
+      {showGradebookDebts && gradebookReminders && (
+        <GradebookDebtsModal
+          reminders={gradebookReminders}
+          onClose={() => setShowGradebookDebts(false)}
+          onRefresh={onRefreshGradebookReminders}
+          onOpen={(t) => {
+            setShowGradebookDebts(false);
+            onOpenGradebook?.(t);
+          }}
+        />
+      )}
+
       {showLmsModal && (
         <LmsTokenModal
           lmsHealth={computedLms}
@@ -316,6 +372,74 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     </>
   );
 };
+
+/* --- Gradebook reminders: past lessons with missing topics / attendance / grades --- */
+const GradebookDebtsModal: React.FC<{
+  reminders: GradebookReminderSummary;
+  onClose: () => void;
+  onRefresh?: () => void;
+  onOpen: (t: GradebookTarget) => void;
+}> = ({ reminders, onClose, onRefresh, onOpen }) => (
+  <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-20 backdrop-blur-sm">
+    <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="flex items-center gap-2 text-base font-bold text-white">
+          <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
+          Нагадування по журналу
+        </h3>
+        <div className="flex items-center gap-1">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              aria-label="Перечитати таблицю"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрити"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
+      {reminders.error && (
+        <div className="mb-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          {reminders.error}
+        </div>
+      )}
+      {reminders.items.length === 0 ? reminders.error ? null : (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-sm text-emerald-200">
+          <CheckCircle2 className="h-4 w-4" />
+          Усі минулі заняття за 30 днів заповнені
+        </div>
+      ) : (
+        <ul className="max-h-[60vh] space-y-1.5 overflow-y-auto">
+          {reminders.items.map((d) => (
+            <li key={`${d.course_name}|${d.class_col}`}>
+              <button
+                type="button"
+                onClick={() => onOpen({ course_name: d.course_name, target_date: d.date_iso || undefined })}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-left hover:border-amber-500/50"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-slate-100">{d.course_name}</span>
+                  <span className="block text-[11px] text-amber-200">{d.message}</span>
+                </span>
+                <span className="shrink-0 font-mono text-xs text-slate-300">{formatIsoDate(d.date_iso) || d.date_label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  </div>
+);
 
 /* --- Timezone Manual Picker Modal --- */
 const TimezoneModal: React.FC<{

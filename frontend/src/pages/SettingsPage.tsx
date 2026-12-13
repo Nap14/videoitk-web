@@ -8,19 +8,20 @@ import {
   KeyRound,
   RefreshCw,
   Settings,
-  ShieldCheck,
-  Sparkles,
   Upload,
   Youtube,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api';
 import { isPreviewMode } from '../lib/preview/mode';
+import { EditLockButton, LockedFieldset } from '../components/EditLock';
+import { SAVED_SECRET_MASK, useEditLocks } from '../lib/editLocks';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
-import { InvitesCard } from '../components/InvitesCard';
+import { GradebookSettingsCard } from '../components/GradebookSettingsCard';
 import { LmsBookmarkletHelp } from '../components/LmsBookmarkletHelp';
 import type {
   CalendarStatus,
   GoogleCalendarOption,
+  GradebookStatus,
   LmsHealth,
   UserProfile,
   YoutubeStatus,
@@ -31,6 +32,9 @@ interface SettingsPageProps {
   onUserUpdated: (user: UserProfile) => void;
   onYoutubeUpdated: (yt: YoutubeStatus) => void;
   onCalendarUpdated: (cal: CalendarStatus) => void;
+  onGradebookUpdated?: (st: GradebookStatus) => void;
+  /** Course tabs were bound: the reminders have to be recounted */
+  onGradebookChanged?: () => void;
   onLmsHealthUpdated: (health: LmsHealth, newSchoolId?: string) => void;
 }
 
@@ -39,30 +43,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUserUpdated,
   onYoutubeUpdated,
   onCalendarUpdated,
+  onGradebookUpdated,
+  onGradebookChanged,
   onLmsHealthUpdated,
 }) => {
   const uid = useId();
   const [name, setName] = useState(user.name);
-  const [schoolId, setSchoolId] = useState(user.lms_school_id);
   const [lmsTokenInput, setLmsTokenInput] = useState('');
   const [showLmsToken, setShowLmsToken] = useState(false);
 
   const [calendars, setCalendars] = useState<GoogleCalendarOption[]>([]);
   const [loadingCalendars, setLoadingCalendars] = useState(false);
-  // Feature flag from the server (superadmin-only while Google Calendar sync is being tested)
+  // Opened per account by the superadmin
   const calendarEnabled = Boolean(user.calendar?.feature_enabled);
-  const [calendarAdminEmail, setCalendarAdminEmail] = useState<string>(
-    user.calendar?.school_admin_email || ''
-  );
-  const [savingAdminEmail, setSavingAdminEmail] = useState(false);
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
-
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingLmsToken, setSavingLmsToken] = useState(false);
   const [checkingLms, setCheckingLms] = useState(false);
-  const [savingSchoolId, setSavingSchoolId] = useState(false);
+  const locks = useEditLocks();
+  const lmsTokenEditing = locks.isOn('lmsToken') || !user.lms_health.has_token;
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
@@ -84,29 +82,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       });
       onUserUpdated(res.user);
       setMsg('Профіль збережено');
+      locks.lock('profile');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Помилка збереження профілю');
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const handleSaveSchoolId = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    setSavingSchoolId(true);
-    try {
-      const res = await apiFetch<{ user: UserProfile }>('/api/auth/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({ lms_school_id: schoolId.trim() }),
-      });
-      onUserUpdated(res.user);
-      onLmsHealthUpdated(res.user.lms_health, res.user.lms_school_id);
-      setMsg('LMS School ID школи оновлено для всіх викладачів');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка збереження School ID');
-    } finally {
-      setSavingSchoolId(false);
     }
   };
 
@@ -129,6 +109,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onLmsHealthUpdated(res);
       setLmsTokenInput('');
       setMsg('Токен SendPulse LMS перевірено та збережено');
+      setShowLmsToken(false);
+      locks.lock('lmsToken');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Помилка збереження токена LMS');
     } finally {
@@ -226,7 +208,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       try {
         const st = await apiFetch<CalendarStatus>('/api/calendar/status');
         onCalendarUpdated(st);
-        setCalendarAdminEmail(st.school_admin_email || '');
       } catch {
         // ignore
       }
@@ -285,6 +266,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       });
       onCalendarUpdated(res);
       setMsg(`Обрано календар «${chosen ? chosen.summary : calendarId}»`);
+      locks.lock('calendar');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Не вдалося змінити календар');
     }
@@ -298,61 +280,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         body: JSON.stringify({ sync_enabled: enabled }),
       });
       onCalendarUpdated(res);
+      locks.lock('calendar');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Помилка оновлення налаштування календаря');
-    }
-  };
-
-  const handleSaveCalendarAdminEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    setSavingAdminEmail(true);
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/admin-email', {
-        method: 'PUT',
-        body: JSON.stringify({ calendar_admin_email: calendarAdminEmail.trim() }),
-      });
-      onCalendarUpdated(res);
-      setCalendarAdminEmail(res.school_admin_email || '');
-      setMsg('Головну адмін-пошту календарів школи збережено');
-      if (user.calendar?.connected) {
-        void loadCalendarList();
-      }
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка збереження адмін-пошти календарів');
-    } finally {
-      setSavingAdminEmail(false);
-    }
-  };
-
-  const handleSaveGeminiKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    if (!geminiKeyInput.trim()) return;
-    setSavingGeminiKey(true);
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/gemini-key', {
-        method: 'PUT',
-        body: JSON.stringify({ api_key: geminiKeyInput.trim() }),
-      });
-      onCalendarUpdated(res);
-      setGeminiKeyInput('');
-      setMsg('Спільний ключ Gemini AI збережено');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка збереження ключа Gemini AI');
-    } finally {
-      setSavingGeminiKey(false);
-    }
-  };
-
-  const handleDeleteGeminiKey = async () => {
-    clearAlerts();
-    try {
-      const res = await apiFetch<CalendarStatus>('/api/calendar/gemini-key', { method: 'DELETE' });
-      onCalendarUpdated(res);
-      setMsg('Ключ Gemini AI видалено');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Помилка видалення ключа Gemini AI');
     }
   };
 
@@ -385,15 +315,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <h2 className="text-lg font-bold text-white">Профіль викладача</h2>
             </div>
 
-            <form id="profile-form" onSubmit={handleSaveProfile} className="space-y-4">
+            <form onSubmit={handleSaveProfile} className="space-y-4">
               <div>
                 <label htmlFor={`${uid}-name`} className="mb-1.5 block text-xs font-medium text-slate-300">Ім&apos;я</label>
-                <input id={`${uid}-name`}
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id={`${uid}-name`}
+                    type="text"
+                    disabled={!locks.isOn('profile')}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="min-w-[180px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                  {locks.isOn('profile') && (
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {savingProfile ? 'Збереження...' : 'Зберегти'}
+                    </button>
+                  )}
+                  <EditLockButton
+                    editing={locks.isOn('profile')}
+                    onEdit={() => locks.unlock('profile')}
+                    onCancel={() => {
+                      setName(user.name);
+                      locks.lock('profile');
+                    }}
+                    label="Ім'я"
+                  />
+                </div>
               </div>
 
               <div>
@@ -413,17 +365,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </form>
           </div>
 
-          <div className="mt-5 pt-2 pb-4">
-            <button
-              type="submit"
-              form="profile-form"
-              disabled={savingProfile}
-              className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              {savingProfile ? 'Збереження...' : 'Зберегти профіль'}
-            </button>
+          <div className="mt-5">
+            <ChangePasswordForm />
           </div>
-          <ChangePasswordForm />
         </div>
 
         {/* Card 2: SendPulse LMS Token */}
@@ -444,22 +388,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </p>
 
             <form id="lms-token-form" onSubmit={handleSaveLmsToken} className="space-y-3">
-              <div>
+              <LockedFieldset locked={!lmsTokenEditing}>
                 <label htmlFor={`${uid}-lms-token`} className="mb-1.5 block text-xs font-medium text-slate-300">
-                  Новий Bearer Token із SendPulse
+                  {lmsTokenEditing ? 'Новий токен SendPulse' : 'Збережений токен'}
                 </label>
                 <div className="relative">
                   <input id={`${uid}-lms-token`}
-                    type={showLmsToken ? 'text' : 'password'}
-                    value={lmsTokenInput}
-                    onChange={(e) => setLmsTokenInput(e.target.value)}
-                    placeholder={
-                      user.lms_health.has_token
-                        ? 'Вставте свіжий токен для заміни поточного...'
-                        : 'eyJhbGciOiJSUzI1NiIsInR5cCI...'
-                    }
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3.5 pr-10 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      type={lmsTokenEditing && !showLmsToken ? 'password' : 'text'}
+                      autoComplete="off"
+                      value={lmsTokenEditing ? lmsTokenInput : user.lms_health.has_token ? SAVED_SECRET_MASK : ''}
+                      onChange={(e) => setLmsTokenInput(e.target.value)}
+                      placeholder={lmsTokenEditing ? 'Вставте новий токен' : 'Не задано'}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3.5 pr-10 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
+                    {lmsTokenEditing && (
                   <button
                     type="button"
                     onClick={() => setShowLmsToken(!showLmsToken)}
@@ -467,8 +409,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   >
                     {showLmsToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
+                    )}
                 </div>
-              </div>
+              </LockedFieldset>
             </form>
             <div className="mt-3">
               <LmsBookmarkletHelp />
@@ -476,14 +419,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5 pt-2">
-            <button
-              type="submit"
-              form="lms-token-form"
-              disabled={savingLmsToken}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              {savingLmsToken ? 'Перевірка...' : 'Перевірити та зберегти'}
-            </button>
+            {lmsTokenEditing && (
+              <button
+                type="submit"
+                form="lms-token-form"
+                disabled={savingLmsToken}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {savingLmsToken ? 'Перевірка...' : 'Перевірити та зберегти'}
+              </button>
+            )}
+            {user.lms_health.has_token && (
+              <EditLockButton
+                editing={locks.isOn('lmsToken')}
+                onEdit={() => locks.unlock('lmsToken')}
+                onCancel={() => {
+                  setLmsTokenInput('');
+                  setShowLmsToken(false);
+      locks.lock('lmsToken');
+                }}
+                label="токен SendPulse LMS"
+                editText="Замінити токен"
+              />
+            )}
             {user.lms_health.has_token && (
               <button
                 type="button"
@@ -622,6 +580,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 )}
 
+                <div className="flex justify-end">
+                  <EditLockButton
+                    editing={locks.isOn('calendar')}
+                    onEdit={() => locks.unlock('calendar')}
+                    onCancel={() => locks.lock('calendar')}
+                    label="календар і звірка"
+                  />
+                </div>
+                <LockedFieldset locked={!locks.isOn('calendar')} className="space-y-3">
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <label htmlFor={`${uid}-calendar`} className="text-xs font-medium text-slate-300">
@@ -670,6 +637,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     разові переноси та відпрацювання)
                   </span>
                 </label>
+                </LockedFieldset>
               </div>
             )}
           </div>
@@ -700,150 +668,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
         )}
 
-        {/* Card 5: School System Settings (Admin / Superadmin) */}
-        {(user.is_admin || user.is_superadmin) && (
-          <div className="flex flex-col justify-between rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-6">
-            <div className="space-y-5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <ShieldCheck className="h-5 w-5 text-indigo-400" />
-                  <h2 className="text-lg font-bold text-white">Системні налаштування школи</h2>
-                </div>
-                <span className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">
-                  {user.is_superadmin ? 'Суперадмін' : 'Адміністратор'}
-                </span>
-              </div>
-
-              {/* Global LMS School ID */}
-              <form onSubmit={handleSaveSchoolId} className="space-y-2">
-                <label htmlFor={`${uid}-school-id`} className="block text-xs font-medium text-slate-300">
-                  SendPulse LMS School ID (спільний для всіх викладачів)
-                </label>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input id={`${uid}-school-id`}
-                    type="text"
-                    value={schoolId}
-                    onChange={(e) => setSchoolId(e.target.value)}
-                    placeholder="Наприклад: 10001"
-                    className="w-44 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingSchoolId}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {savingSchoolId ? 'Збереження...' : 'Оновити School ID'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Google OAuth client status (read-only: configured ONLY via .env on the server) */}
-              {user.is_superadmin && (
-                <div className="border-t border-slate-800 pt-4">
-                  <div className="text-xs font-semibold text-slate-200">Google Cloud OAuth client</div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
-                    {user.youtube.has_client_secret ? 'Задано на сервері ✓' : 'Не задано на сервері'}
-                  </div>
-                </div>
-              )}
-
-              {calendarEnabled && (<>
-              {/* School Calendar Admin Email */}
-              <form
-                onSubmit={handleSaveCalendarAdminEmail}
-                className="border-t border-slate-800 pt-4 space-y-2"
-              >
-                <label htmlFor={`${uid}-calendar-admin-email`} className="block text-xs font-semibold text-slate-200">
-                  Головна адмін-пошта календарів школи
-                </label>
-                <p className="text-[11px] text-slate-400">
-                  Пошта акаунта школи, який створює та розшарює календарі/події викладачам (напр.{' '}
-                  <code>school-admin@example.com</code>). За нею автоматично визначається шкільний календар у
-                  кожного викладача та відсіюються особисті події.
-                </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input id={`${uid}-calendar-admin-email`}
-                    type="email"
-                    value={calendarAdminEmail}
-                    onChange={(e) => setCalendarAdminEmail(e.target.value)}
-                    placeholder="school-admin@example.com"
-                    className="flex-1 min-w-[220px] rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-xs text-white placeholder-slate-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingAdminEmail}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {savingAdminEmail ? 'Збереження...' : 'Зберегти пошту'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Shared Gemini AI API Key */}
-              <form onSubmit={handleSaveGeminiKey} className="border-t border-slate-800 pt-4 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor={`${uid}-gemini-key`} className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                    <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                    Спільний ключ Gemini AI
-                  </label>
-                  {user.calendar?.has_gemini_key ? (
-                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      Активний ✓
-                    </span>
-                  ) : (
-                    <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-                      Опційно
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Використовується для розпізнавання нових назв подій календаря та підбору курсів із LMS
-                  (ключ можна взяти в <code>aistudio.google.com/apikey</code>).
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px]">
-                    <input id={`${uid}-gemini-key`}
-                      type={showGeminiKey ? 'text' : 'password'}
-                      value={geminiKeyInput}
-                      onChange={(e) => setGeminiKeyInput(e.target.value)}
-                      placeholder={
-                        user.calendar?.has_gemini_key
-                          ? 'Вставте новий ключ для заміни поточного...'
-                          : 'AIzaSy...'
-                      }
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3 pr-9 font-mono text-xs text-white placeholder-slate-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey(!showGeminiKey)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                    >
-                      {showGeminiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingGeminiKey || !geminiKeyInput.trim()}
-                    className="rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40"
-                  >
-                    {savingGeminiKey ? 'Збереження...' : 'Зберегти ключ'}
-                  </button>
-                  {user.calendar?.has_gemini_key && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteGeminiKey}
-                      className="rounded-xl border border-rose-500/40 px-3 py-2 text-xs text-rose-300 hover:bg-rose-500/15"
-                    >
-                      Видалити
-                    </button>
-                  )}
-                </div>
-              </form>
-              </>)}
-            </div>
-          </div>
+        {/* Card 4b: Google Sheets gradebook (opened per account by the superadmin) */}
+        {user.gradebook?.feature_enabled && onGradebookUpdated && (
+          <GradebookSettingsCard
+            status={user.gradebook}
+            onStatusUpdated={onGradebookUpdated}
+            onBindingsChanged={onGradebookChanged}
+          />
         )}
-        {user.is_admin && <InvitesCard isSuperadmin={user.is_superadmin} />}
+
       </div>
     </div>
   );

@@ -23,6 +23,8 @@ interface Fixtures {
   teacher: TestTeacher;
   /** The app signed in as `teacher`, on «Завантаження». */
   asTeacher: App;
+  /** The app signed in as a new admin (not the superadmin), on «Завантаження». */
+  asAdmin: App;
   /** The app signed in as the seeded superadmin, on «Завантаження». */
   asSuperadmin: App;
   zoomFolders: ZoomFolders;
@@ -50,6 +52,14 @@ export const test = base.extend<Fixtures>({
 
   asTeacher: async ({ app, teacher }, use) => {
     await app.useToken(teacher.api.token);
+    await app.openSignedIn();
+    await use(app);
+  },
+
+  asAdmin: async ({ app, request, superadmin }, use, testInfo) => {
+    const data = newTeacher(testInfo);
+    const invite = await superadmin.auth.createInvite(data.email, 'admin');
+    await app.useToken((await ApiApp.register(request, invite, data)).token);
     await app.openSignedIn();
     await use(app);
   },

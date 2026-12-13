@@ -1,6 +1,6 @@
-"""Superadmin-only usage overview: who joined and which parts of the app they use.
+"""Superadmin-only: features per account, and a usage overview (who joined, which parts they use).
 
-Only counts and dates that the app already stores for its own work (no new tracking, no content
+The overview has only counts and dates that the app already stores for its own work (no new tracking, no content
 such as video titles, tokens or lesson names). Teachers should know this page exists.
 """
 from __future__ import annotations
@@ -8,14 +8,17 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import case, func
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
+from app.core.features import FEATURES, feature_enabled
 from app.core.secret_store import get_shared_youtube_token, get_user_youtube_token
 from app.core.security import require_superadmin
-from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User
+from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User, UserFeature
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -118,3 +121,63 @@ def usage_stats(_: User = Depends(require_superadmin), db: Session = Depends(get
         },
         "teachers": teachers,
     }
+
+
+# --- Features per account --------------------------------------------------------------------
+
+def _account(u: User) -> Dict[str, Any]:
+    return {
+        "id": u.id,
+        "name": u.name,
+        "email": u.email,
+        "role": u.role,
+        "features": {key: feature_enabled(u, key) for key in FEATURES},
+        "locked": u.role == "superadmin",  # has everything, nothing to switch
+    }
+
+
+@router.get("/features")
+def list_features(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    users = db.query(User).options(selectinload(User.features)).order_by(User.created_at, User.id).all()
+    return {
+        "features": [
+            {"key": f.key, "label": f.label, "description": f.description, "requires": f.requires}
+            for f in FEATURES.values()
+        ],
+        "accounts": [_account(u) for u in users],
+    }
+
+
+class FeatureToggle(BaseModel):
+    enabled: bool
+
+
+@router.put("/users/{user_id}/features/{key}")
+def set_feature(
+    user_id: int,
+    key: str,
+    req: FeatureToggle,
+    _: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Turning a feature off only hides it: the teacher's connection and bindings stay for next time."""
+    feature = FEATURES.get(key)
+    target = db.get(User, user_id)
+    if feature is None or target is None:
+        raise HTTPException(status_code=404, detail="Акаунт або фічу не знайдено")
+    if target.role == "superadmin":
+        raise HTTPException(status_code=400, detail="Суперадмін завжди має всі фічі")
+    if req.enabled and feature.requires and not feature_enabled(target, feature.requires):
+        raise HTTPException(status_code=400, detail=f"Спершу увімкніть «{FEATURES[feature.requires].label}»")
+
+    granted = next((f for f in target.features if f.feature == key), None)
+    if req.enabled and granted is None:
+        target.features.append(UserFeature(feature=key))
+    elif not req.enabled and granted is not None:
+        target.features.remove(granted)
+    try:
+        db.commit()
+    except IntegrityError:  # the same switch pressed twice at once: it is already on
+        db.rollback()
+    db.refresh(target)
+    return {"account": _account(target)}

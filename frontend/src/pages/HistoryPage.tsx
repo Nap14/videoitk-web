@@ -12,9 +12,11 @@ import type { LmsHealth, UploadRecordItem } from '../lib/types';
 
 interface HistoryPageProps {
   onLmsHealthChange: (health: LmsHealth) => void;
+  /** A lesson topic was written to the gradebook (refresh the reminders) */
+  onGradebookChanged?: () => void;
 }
 
-export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) => {
+export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onGradebookChanged }) => {
   const [records, setRecords] = useState<UploadRecordItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [retryingAll, setRetryingAll] = useState(false);
@@ -45,9 +47,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) =
         lms_lesson_name: string | null;
         lms_details: string;
         lms_health: LmsHealth;
+        gradebook_topic_synced?: boolean;
       }>(`/api/lms/sync-record/${id}`, { method: 'POST' });
 
       onLmsHealthChange(res.lms_health);
+      if (res.gradebook_topic_synced) onGradebookChanged?.();
       setRecords((prev) =>
         prev.map((r) =>
           r.id === id
@@ -76,8 +80,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange }) =
         synced: number;
         failed: number;
         lms_health: LmsHealth;
+        gradebook_topics_synced?: number;
       }>('/api/lms/retry-pending', { method: 'POST' });
       onLmsHealthChange(res.lms_health);
+      if (res.gradebook_topics_synced) onGradebookChanged?.();
       setBanner(
         `Оброблено уроків: ${res.processed} (додано в LMS: ${res.synced}, помилок: ${res.failed})`
       );

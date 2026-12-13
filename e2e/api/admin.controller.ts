@@ -6,4 +6,8 @@ export class AdminController extends BaseController {
   stats(): Promise<APIResponse> {
     return this.send('GET', '/api/admin/stats');
   }
+
+  setFeature(userId: number, feature: string, enabled: boolean): Promise<APIResponse> {
+    return this.send('PUT', `/api/admin/users/${userId}/features/${feature}`, { enabled });
+  }
 }

@@ -1,10 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkCheck, Calendar, Download, Plus, RefreshCw, Upload } from 'lucide-react';
+import {
+  BookmarkCheck,
+  Calendar,
+  Download,
+  Plus,
+  RefreshCw,
+  Upload,
+} from 'lucide-react';
 import { AliasesModal } from '../components/AliasesModal';
+import { GradebookModal } from '../components/GradebookModal';
 import { LessonModal } from '../components/LessonModal';
 import { DAYS, SaveCancelledError, saveSlotWithConflictPrompt } from '../lib/lessonSlots';
 import { CalendarSyncModal } from '../components/CalendarSyncModal';
 import { apiFetch, getStoredToken } from '../lib/api';
+import { lastDateForWeekday } from '../lib/gradebook';
 import type {
   CalendarStatus,
   LmsCourseOption,
@@ -21,12 +30,21 @@ interface SchedulePageProps {
   activeTimezone: string;
   calendarStatus?: CalendarStatus;
   onNavigateSettings?: () => void;
+  /** Gradebook connected: a click on a lesson opens its gradebook instead of the slot settings */
+  gradebookEnabled?: boolean;
+  gradebookAutofillEnabled?: boolean;
+  gradebookDebtsByCourse?: Record<string, number>;
+  onGradebookChanged?: () => void;
 }
 
 export const SchedulePage: React.FC<SchedulePageProps> = ({
   activeTimezone,
   calendarStatus,
   onNavigateSettings,
+  gradebookEnabled = false,
+  gradebookAutofillEnabled = false,
+  gradebookDebtsByCourse = {},
+  onGradebookChanged,
 }) => {
   const [slots, setSlots] = useState<ScheduleSlotItem[]>([]);
   const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
@@ -41,6 +59,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   // Events of the current week that are new or changed in Google Calendar (red badge on the sync button)
   const [calendarPending, setCalendarPending] = useState(0);
   const [showAliases, setShowAliases] = useState(false);
+  const [gradebookSlot, setGradebookSlot] = useState<ScheduleSlotItem | null>(null);
   const [message, setMessage] = useState('');
   const [draggingSlotId, setDraggingSlotId] = useState<number | null>(null);
   const [dragTarget, setDragTarget] = useState<{ day: string; hour: string } | null>(null);
@@ -352,8 +371,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                     const height = getSlotHeightPx(slot.duration_minutes);
                     const isDragging = draggingSlotId === slot.id;
                     return (
+                      <React.Fragment key={slot.id}>
                       <button
-                        key={slot.id}
                         type="button"
                         draggable
                         onDragStart={(e) => {
@@ -367,6 +386,12 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                         }}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (gradebookEnabled) setGradebookSlot(slot);
+                          else setEditing({ slot });
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
                           setEditing({ slot });
                         }}
                         style={{
@@ -374,11 +399,6 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           height: `${height}px`,
                           borderLeftColor: slot.color || '#3b82f6',
                         }}
-                        title={`${slot.course_name} (${slot.duration_minutes} хв)${
-                          slot.source_timezone !== scheduleTz
-                            ? ` · за Києвом: ${slot.source_start_time}`
-                            : ''
-                        } — перетягніть для зміни часу`}
                         className={`absolute left-1 right-1 z-10 flex flex-col justify-between overflow-hidden rounded-lg border border-slate-700/80 border-l-4 bg-slate-950/95 px-2 py-1.5 text-left shadow-md transition hover:border-slate-500 hover:z-20 cursor-grab active:cursor-grabbing ${
                           isDragging ? 'opacity-40' : ''
                         }`}
@@ -408,6 +428,16 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           </div>
                         )}
                       </button>
+                      {gradebookEnabled && (gradebookDebtsByCourse[slot.course_name] || 0) > 0 && (
+                        <span
+                          style={{ top: `${top + height - 18}px` }}
+                          className="pointer-events-none absolute right-2 z-20 rounded bg-amber-500/20 px-1 text-[9px] font-semibold text-amber-300"
+                          title="Минулі заняття без оцінок, присутності або теми"
+                        >
+                          Борг: {gradebookDebtsByCourse[slot.course_name]}
+                        </span>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -425,9 +455,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
           activeTimezone={activeTimezone}
           thumbnails={thumbnails}
           lmsCourses={lmsCourses}
+          gradebookEnabled={gradebookEnabled}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null);
+            if (gradebookEnabled) onGradebookChanged?.();
             await loadData();
           }}
         />
@@ -442,6 +474,22 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
             setMessage(summaryMsg);
             await loadData();
             await loadCalendarPending();
+          }}
+        />
+      )}
+
+      {gradebookSlot && (
+        <GradebookModal
+          target={{
+            course_name: gradebookSlot.course_name,
+            target_date: lastDateForWeekday(gradebookSlot.source_day_of_week, gradebookSlot.source_timezone),
+          }}
+          autofillEnabled={gradebookAutofillEnabled}
+          onClose={() => setGradebookSlot(null)}
+          onSaved={onGradebookChanged}
+          onOpenSlotSettings={() => {
+            setEditing({ slot: gradebookSlot });
+            setGradebookSlot(null);
           }}
         />
       )}
