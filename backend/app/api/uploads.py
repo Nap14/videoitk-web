@@ -17,6 +17,7 @@ from app.api.lms import sync_single_upload_record
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import UploadRecord, User
+from app.services.google_sheets_service import try_autosync_topic_to_gradebook
 from app.services.lms_service import inspect_lms_token
 from app.services.schedule_matcher import file_fingerprint, preview_scanned_folders
 from app.services.youtube_service import (
@@ -282,10 +283,12 @@ def complete_upload_endpoint(
 
     db.commit()
     db.refresh(rec)
+    topic_synced = try_autosync_topic_to_gradebook(db, user, rec) if req.sync_lms else False
 
     return {
         "record": serialize_record(rec),
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
+        "gradebook_topic_synced": topic_synced,
     }
 
 

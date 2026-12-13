@@ -668,6 +668,7 @@ def import_schedule_json(
     replace_existing: bool = False,
     source_timezone: Optional[str] = None,
 ) -> int:
+    tabs = course_tabs(db, user)
     if replace_existing:
         db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).delete()
         db.flush()
@@ -732,7 +733,7 @@ def import_schedule_json(
                 .first()
             )
             if existing:
-                existing.course_name = c_name
+                set_slot_course(existing, c_name, tabs)
                 existing.lms_course_id = lms_id
                 existing.duration_minutes = duration
                 existing.color = color
@@ -748,6 +749,7 @@ def import_schedule_json(
                         timezone=school_tz,
                         duration_minutes=duration,
                         course_name=c_name,
+                        gradebook_sheet_tab=tabs.get(c_name, ""),
                         lms_course_id=lms_id,
                         thumbnail_id=matched_thumb.id if matched_thumb else None,
                         color=color,
@@ -757,6 +759,32 @@ def import_schedule_json(
 
     db.commit()
     return count
+
+
+def course_tabs(db: Session, user: User) -> Dict[str, str]:
+    """
+    {course_name: gradebook tab ("" = not bound)}. The tab belongs to the course but is stored on its slots:
+    take this BEFORE deleting or renaming slots, or the binding goes away with the course's last slot.
+    """
+    out: Dict[str, str] = {}
+    for s in db.query(ScheduleSlot).filter(ScheduleSlot.user_id == user.id).order_by(ScheduleSlot.id).all():
+        out[s.course_name] = out.get(s.course_name) or s.gradebook_sheet_tab or ""
+    return out
+
+
+def set_slot_course(
+    slot: ScheduleSlot, course_name: str, tabs: Dict[str, str], keep_tab_for_new_course: bool = False
+) -> None:
+    """
+    Changes the course of an existing slot. The slot takes the new course's tab (`tabs` = course_tabs()),
+    otherwise grades would go to the previous course's tab. `keep_tab_for_new_course`: the teacher renames
+    a group by hand, and the schedule has no such course yet.
+    """
+    if slot.course_name == course_name:
+        return
+    if course_name in tabs or not keep_tab_for_new_course:
+        slot.gradebook_sheet_tab = tabs.get(course_name, "")
+    slot.course_name = course_name
 
 
 def export_schedule_json(db: Session, user: User) -> Dict[str, Any]:

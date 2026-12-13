@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { GradebookModal } from './components/GradebookModal';
 import { HeaderBar, type NavTabKey } from './components/HeaderBar';
 import { LmsTokenImportDialog } from './components/LmsTokenImportDialog';
 import { PreviewBanner } from './components/PreviewBanner';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
+import { EMPTY_REMINDERS, fetchGradebookReminders } from './lib/gradebook';
 import {
   clearPendingLmsToken,
   consumeLmsTokenFromHash,
@@ -10,12 +12,20 @@ import {
   stashPendingLmsToken,
 } from './lib/lmsBookmarklet';
 import { exitPreview, PREVIEW_CHANGED_EVENT, type PreviewStart } from './lib/preview/mode';
-import type { CalendarStatus, LmsHealth, UserProfile, YoutubeStatus } from './lib/types';
+import type {
+  CalendarStatus,
+  GradebookReminderSummary,
+  GradebookStatus,
+  GradebookTarget,
+  LmsHealth,
+  UserProfile,
+  YoutubeStatus,
+} from './lib/types';
+import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { SettingsPage } from './pages/SettingsPage';
-import { StatsPage } from './pages/StatsPage';
 import { ThumbnailsPage } from './pages/ThumbnailsPage';
 import { UploadPage } from './pages/UploadPage';
 
@@ -26,11 +36,14 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
   const [activeTab, setActiveTab] = useState<NavTabKey>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('tab') === 'schedule') return 'schedule';
-    return params.get('youtube') || params.get('calendar') ? 'settings' : 'upload';
+    return params.get('youtube') || params.get('calendar') || params.get('gradebook') ? 'settings' : 'upload';
   });
   const [activeTimezone, setActiveTimezone] = useState<string>('Europe/Kyiv');
   // Token delivered by the "Токен → VideoITK" bookmarklet (#lms_token=...), awaiting confirmation
   const [importedLmsToken, setImportedLmsToken] = useState<string | null>(null);
+  // Gradebook (Google Sheets): debts for the header / schedule badges, and the popup opened from them
+  const [gbReminders, setGbReminders] = useState<GradebookReminderSummary>(EMPTY_REMINDERS);
+  const [gbTarget, setGbTarget] = useState<GradebookTarget | null>(null);
 
   useEffect(() => {
     // Preview never accepts a real token: drop any #lms_token without keeping it
@@ -64,9 +77,11 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
     const url = new URL(window.location.href);
     const yt = url.searchParams.get('youtube');
     const cal = url.searchParams.get('calendar');
-    if (!yt && !cal) return;
+    const gb = url.searchParams.get('gradebook');
+    if (!yt && !cal && !gb) return;
     url.searchParams.delete('youtube');
     url.searchParams.delete('calendar');
+    url.searchParams.delete('gradebook');
     url.searchParams.delete('tab');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     if (yt === 'scope') {
@@ -79,6 +94,18 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
       window.setTimeout(
         () =>
           window.alert('Ви не надали доступ до календаря. Підключіть ще раз і залиште галочку доступу до Google Calendar.'),
+        300
+      );
+    }
+    if (gb === 'scope') {
+      window.setTimeout(
+        () => window.alert('Ви не надали доступ до Google Таблиць. Підключіть ще раз і залиште галочку доступу до таблиць.'),
+        300
+      );
+    }
+    if (gb === 'error') {
+      window.setTimeout(
+        () => window.alert('Не вдалося підключити Google Sheets. Перевірте налаштування OAuth та спробуйте ще раз.'),
         300
       );
     }
@@ -124,6 +151,29 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
     })();
   }, [inPreview]);
 
+  // Only an account with the gradebook open and a spreadsheet connected asks the server (never in preview)
+  const gradebookOn = Boolean(user?.gradebook?.feature_enabled && user?.gradebook?.connected && user?.gradebook?.spreadsheet_id);
+  const reloadGradebookReminders = useCallback(
+    async (refresh = false) => {
+      if (!gradebookOn) {
+        setGbReminders(EMPTY_REMINDERS);
+        return;
+      }
+      setGbReminders(await fetchGradebookReminders(refresh));
+    },
+    // another spreadsheet: other debts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [gradebookOn, user?.gradebook?.spreadsheet_id]
+  );
+
+  useEffect(() => {
+    void reloadGradebookReminders();
+  }, [reloadGradebookReminders]);
+
+  const handleGradebookUpdated = (gb: GradebookStatus) => {
+    setUser((prev) => (prev ? { ...prev, gradebook: gb } : null));
+  };
+
   const handleAuthenticated = (u: UserProfile) => {
     setUser(u);
     setActiveTimezone(u.timezone || 'Europe/Kyiv');
@@ -137,6 +187,7 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
     clearPendingLmsToken();
     setStoredToken(null);
     setUser(null);
+    setActiveTab('upload'); // the next person may not have this tab («Керування»)
   };
 
   const handleChangeTimezone = async (tz: string, saveToProfile: boolean) => {
@@ -198,6 +249,9 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
         onUpdateLmsHealth={handleUpdateLmsHealth}
         onNavigateTab={setActiveTab}
         onLogout={handleLogout}
+        gradebookReminders={gradebookOn ? gbReminders : null}
+        onRefreshGradebookReminders={() => void reloadGradebookReminders(true)}
+        onOpenGradebook={setGbTarget}
       />
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
@@ -207,6 +261,9 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
             active={activeTab === 'upload'}
             activeTimezone={activeTimezone}
             onLmsHealthChange={(h) => handleUpdateLmsHealth(h)}
+            gradebookEnabled={gradebookOn}
+            onOpenGradebook={setGbTarget}
+            onGradebookChanged={() => void reloadGradebookReminders()}
           />
         </div>
         {activeTab === 'schedule' && (
@@ -214,11 +271,18 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
             activeTimezone={activeTimezone}
             calendarStatus={user.calendar}
             onNavigateSettings={() => setActiveTab('settings')}
+            gradebookEnabled={gradebookOn}
+            gradebookAutofillEnabled={Boolean(user.gradebook?.autofill_enabled)}
+            gradebookDebtsByCourse={gbReminders.by_course}
+            onGradebookChanged={() => void reloadGradebookReminders()}
           />
         )}
         {activeTab === 'thumbnails' && <ThumbnailsPage />}
         {activeTab === 'history' && (
-          <HistoryPage onLmsHealthChange={(h) => handleUpdateLmsHealth(h)} />
+          <HistoryPage
+            onLmsHealthChange={(h) => handleUpdateLmsHealth(h)}
+            onGradebookChanged={() => void reloadGradebookReminders()}
+          />
         )}
         {activeTab === 'settings' && (
           <SettingsPage
@@ -226,11 +290,30 @@ export const App: React.FC<{ preview?: PreviewStart }> = ({ preview = 'off' }) =
             onUserUpdated={setUser}
             onYoutubeUpdated={handleYoutubeUpdated}
             onCalendarUpdated={handleCalendarUpdated}
+            onGradebookUpdated={handleGradebookUpdated}
+            onGradebookChanged={() => void reloadGradebookReminders()}
             onLmsHealthUpdated={(h, sid) => handleUpdateLmsHealth(h, sid)}
           />
         )}
-        {activeTab === 'stats' && user.is_superadmin && <StatsPage />}
+        {activeTab === 'admin' && user.is_admin && (
+          <AdminPage
+            user={user}
+            onUserUpdated={setUser}
+            onCalendarUpdated={handleCalendarUpdated}
+            onLmsHealthUpdated={(h, sid) => handleUpdateLmsHealth(h, sid)}
+          />
+        )}
       </main>
+
+      {gbTarget && gradebookOn && (
+        <GradebookModal
+          key={`${gbTarget.course_name}|${gbTarget.target_date || ''}`}
+          target={gbTarget}
+          autofillEnabled={Boolean(user.gradebook?.autofill_enabled)}
+          onClose={() => setGbTarget(null)}
+          onSaved={() => void reloadGradebookReminders()}
+        />
+      )}
 
       {importedLmsToken && (
         <LmsTokenImportDialog

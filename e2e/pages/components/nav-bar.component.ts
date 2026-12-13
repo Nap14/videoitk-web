@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-export type Tab = 'Завантаження' | 'Розклад' | 'Обкладинки' | 'Історія' | 'Налаштування' | 'Статистика';
+export type Tab = 'Завантаження' | 'Розклад' | 'Обкладинки' | 'Історія' | 'Налаштування' | 'Керування';
 
 /** Header navigation, present on every signed-in page. */
 export class NavBar {

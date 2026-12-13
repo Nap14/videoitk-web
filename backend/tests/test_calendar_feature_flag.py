@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import google_calendar_service
-
 CALENDAR_ENDPOINTS = [
     ("get", "/api/calendar/oauth/start", None),
     ("delete", "/api/calendar/disconnect", None),
@@ -40,10 +38,9 @@ def test_superadmin_sees_the_calendar(client, make_user) -> None:
     assert client.get("/api/calendar/aliases", headers=hdr).status_code == 200
 
 
-def test_school_calendar_settings_stay_admin_only_when_the_flag_opens(client, make_user, monkeypatch) -> None:
-    monkeypatch.setattr(google_calendar_service, "calendar_feature_enabled", lambda user: True)
-    monkeypatch.setattr("app.api.calendar.calendar_feature_enabled", lambda user: True)
+def test_school_calendar_settings_stay_admin_only_when_the_flag_opens(client, make_user, grant_feature) -> None:
     teacher = make_user(role="teacher")
+    grant_feature(teacher, "calendar")
     assert client.get("/api/calendar/aliases", headers=teacher).status_code == 200
     assert client.put("/api/calendar/gemini-key", headers=teacher, json={"api_key": "AIza"}).status_code == 403
     assert client.put("/api/calendar/admin-email", headers=teacher, json={"calendar_admin_email": "a@b.c"}).status_code == 403

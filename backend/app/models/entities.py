@@ -54,12 +54,18 @@ class User(Base):
     google_calendar_name = Column(String(255), nullable=True)
     google_calendar_email = Column(String(255), nullable=True)
 
+    # Google Sheets gradebook metadata (OAuth tokens live in encrypted secret_store)
+    google_sheets_id = Column(String(255), default="", nullable=False)
+    google_sheets_title = Column(String(255), nullable=True)
+    google_sheets_email = Column(String(255), nullable=True)
+
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     thumbnails = relationship("Thumbnail", back_populates="user", cascade="all, delete-orphan")
     schedule_slots = relationship("ScheduleSlot", back_populates="user", cascade="all, delete-orphan")
     upload_records = relationship("UploadRecord", back_populates="user", cascade="all, delete-orphan")
     course_aliases = relationship("CourseAlias", back_populates="user", cascade="all, delete-orphan")
+    features = relationship("UserFeature", cascade="all, delete-orphan")
 
     @property
     def lms_token(self) -> str:
@@ -68,6 +74,17 @@ class User(Base):
     @lms_token.setter
     def lms_token(self, plaintext: str) -> None:
         self.lms_token_encrypted = encrypt_str(plaintext or "")
+
+
+class UserFeature(Base):
+    """A feature the superadmin turned on for this account (app/core/features.py). No row = off."""
+    __tablename__ = "user_features"
+    __table_args__ = (UniqueConstraint("user_id", "feature", name="uq_user_feature"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    feature = Column(String(64), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class SchoolSettings(Base):
@@ -126,6 +143,9 @@ class ScheduleSlot(Base):
 
     color = Column(String(32), nullable=False, default="#3b82f6")
     external_event_series_id = Column(String(255), nullable=True)
+    # Tab of the teacher's Google Sheets gradebook for this course ("Unity Pro пн+ср 20:00"); the same on
+    # every slot of one course_name
+    gradebook_sheet_tab = Column(String(255), nullable=False, default="")
 
     user = relationship("User", back_populates="schedule_slots")
     thumbnail = relationship("Thumbnail")
@@ -211,6 +231,18 @@ class CourseAlias(Base):
 
     user = relationship("User", back_populates="course_aliases")
     thumbnail = relationship("Thumbnail")
+
+
+class GradebookIgnoredLesson(Base):
+    """A gradebook date the teacher marked as 'no lesson' (holiday, cancelled): never reported as a debt."""
+    __tablename__ = "gradebook_ignored_lessons"
+    __table_args__ = (UniqueConstraint("user_id", "sheet_tab", "date_label", name="uq_user_tab_ignored_date"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    sheet_tab = Column(String(255), nullable=False)
+    date_label = Column(String(32), nullable=False)  # ISO date; the sheet's own "02.12" only if its year is unknown
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 # --- Length guard -----------------------------------------------------------------------------

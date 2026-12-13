@@ -18,10 +18,12 @@ from app.services.google_calendar_service import upsert_course_alias
 from app.services.schedule_matcher import (
     DAYS_ORDER,
     convert_weekly_slot_tz,
+    course_tabs,
     export_schedule_json,
     hhmm_to_time,
     import_schedule_json,
     safe_zoneinfo,
+    set_slot_course,
     time_to_hhmm,
 )
 
@@ -44,6 +46,8 @@ class SlotPayload(BaseModel):
     # Words from a video file name the slot was created from ("Blender Pro3"): remembered as an alias of
     # the course, so future files named like that are matched to it.
     name_hint: str = Field(default="", max_length=255)
+    # Google Sheets gradebook tab; None keeps the current one (or the one of the course's other slots)
+    gradebook_sheet_tab: Optional[str] = Field(default=None, max_length=255)
 
 
 def _normalize_day_time(day: str, start_time: str) -> tuple[str, str]:
@@ -79,6 +83,7 @@ def serialize_slot(s: ScheduleSlot, target_tz: str) -> Dict[str, Any]:
         "thumbnail_id": s.thumbnail_id,
         "thumbnail_name": s.thumbnail.name if s.thumbnail else None,
         "color": s.color,
+        "gradebook_sheet_tab": s.gradebook_sheet_tab or "",
     }
 
 
@@ -135,6 +140,18 @@ def _apply_payload(slot: ScheduleSlot, payload: SlotPayload, thumb_id: Optional[
     slot.lms_course_id = payload.lms_course_id.strip()
     slot.thumbnail_id = thumb_id
     slot.color = payload.color
+    if payload.gradebook_sheet_tab is not None:
+        slot.gradebook_sheet_tab = payload.gradebook_sheet_tab.strip()
+
+
+def _share_gradebook_tab(db: Session, user: User, slot: ScheduleSlot, payload: SlotPayload) -> None:
+    """A tab chosen in the slot settings applies to every slot of the course (a 'пн+ср' group)."""
+    if payload.gradebook_sheet_tab is None:
+        return
+    db.query(ScheduleSlot).filter(
+        ScheduleSlot.user_id == user.id,
+        ScheduleSlot.course_name == slot.course_name,
+    ).update({ScheduleSlot.gradebook_sheet_tab: slot.gradebook_sheet_tab}, synchronize_session=False)
 
 
 @router.get("")
@@ -189,11 +206,16 @@ def create_slot(
 ) -> Dict[str, Any]:
     slot_day, slot_time, slot_tz = _resolve_payload_time(payload, user)
     thumb_id = _validated_thumbnail_id(db, user, payload.thumbnail_id)
+    tabs = course_tabs(db, user)
     _conflict_or_none(db, user, slot_day, slot_time, exclude_id=None, overwrite=payload.overwrite)
 
     slot = ScheduleSlot(user_id=user.id, day_of_week=slot_day, start_time=slot_time, timezone=slot_tz)
     _apply_payload(slot, payload, thumb_id)
+    if payload.gradebook_sheet_tab is None:  # an explicit "" unbinds the course
+        slot.gradebook_sheet_tab = tabs.get(slot.course_name, "")
     db.add(slot)
+    db.flush()
+    _share_gradebook_tab(db, user, slot, payload)
     _remember_name_hint(db, user, payload, thumb_id)
     db.commit()
     db.refresh(slot)
@@ -235,6 +257,7 @@ def update_slot(
     if not slot:
         raise HTTPException(status_code=404, detail="Урок у розкладі не знайдено")
 
+    tabs = course_tabs(db, user)
     slot_day, slot_time, slot_tz = _resolve_payload_time(payload, user)
     if slot_day != slot.day_of_week or slot_time != slot.start_time:
         _conflict_or_none(db, user, slot_day, slot_time, exclude_id=slot.id, overwrite=payload.overwrite)
@@ -242,7 +265,10 @@ def update_slot(
     slot.day_of_week = slot_day
     slot.start_time = slot_time
     slot.timezone = slot_tz
+    set_slot_course(slot, payload.course_name.strip(), tabs, keep_tab_for_new_course=True)
     _apply_payload(slot, payload, _validated_thumbnail_id(db, user, payload.thumbnail_id))
+    db.flush()
+    _share_gradebook_tab(db, user, slot, payload)
     db.commit()
     db.refresh(slot)
     return {"slot": serialize_slot(slot, _tz_key(payload.input_timezone or user.timezone, settings.SCHOOL_TIMEZONE))}

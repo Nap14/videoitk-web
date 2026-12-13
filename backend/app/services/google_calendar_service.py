@@ -14,6 +14,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.features import CALENDAR, feature_enabled
 from app.core.secret_store import (
     decrypt_str,
     delete_user_calendar_token,
@@ -33,7 +34,14 @@ from app.services.calendar_parser import (
 )
 from app.services.google_oauth import fetch_credentials
 from app.services.lms_service import SendPulseLmsClient, get_effective_school_id, get_school_settings
-from app.services.schedule_matcher import convert_weekly_slot_tz, hhmm_to_time, safe_zoneinfo, time_to_hhmm
+from app.services.schedule_matcher import (
+    convert_weekly_slot_tz,
+    course_tabs,
+    hhmm_to_time,
+    safe_zoneinfo,
+    set_slot_course,
+    time_to_hhmm,
+)
 
 logger = logging.getLogger("videoitk.gcal")
 
@@ -43,11 +51,8 @@ MATCH_LATE_MINUTES = 5
 
 
 def calendar_feature_enabled(user: User) -> bool:
-    """
-    Feature flag: Google Calendar sync is still being tested, so for now only the superadmin sees it.
-    To open it to everyone, return True here.
-    """
-    return user.role == "superadmin"
+    """Google Calendar sync is still being tested: the superadmin opens it per account in «Керування»."""
+    return feature_enabled(user, CALENDAR)
 
 
 def get_gemini_api_key(db: Session) -> str:
@@ -957,6 +962,7 @@ def apply_calendar_sync(
     }
     school_tz = settings.SCHOOL_TIMEZONE
 
+    tabs = course_tabs(db, user)
     slots_deleted = 0
     if delete_slot_ids:
         slots_deleted = (
@@ -1028,7 +1034,7 @@ def apply_calendar_sync(
             .first()
         )
         if existing:
-            existing.course_name = cname
+            set_slot_course(existing, cname, tabs)
             existing.lms_course_id = lms_cid
             existing.thumbnail_id = tid
             existing.duration_minutes = dur
@@ -1046,6 +1052,7 @@ def apply_calendar_sync(
                     timezone=school_tz,
                     duration_minutes=dur,
                     course_name=cname,
+                    gradebook_sheet_tab=tabs.get(cname, ""),
                     lms_course_id=lms_cid,
                     thumbnail_id=tid,
                     color=color,

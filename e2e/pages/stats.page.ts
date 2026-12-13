@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { BasePage } from './base.page';
 import { Table } from './components/table.component';
 
-/** «Статистика» (superadmin only). */
+/** «Керування» → «Статистика» (superadmin only). */
 export class StatsPage extends BasePage {
   readonly heading: Locator;
   readonly users: Table;

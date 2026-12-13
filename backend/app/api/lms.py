@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user, is_admin
 from app.models.entities import ScheduleSlot, UploadRecord, User
+from app.services.google_sheets_service import try_autosync_topic_to_gradebook
 from app.services.lms_service import (
     SendPulseLmsClient,
     clean_lms_token,
@@ -195,11 +196,13 @@ def sync_record_endpoint(
         raise HTTPException(status_code=404, detail="Запис не знайдено")
 
     updated = sync_single_upload_record(db, user, rec)
+    topic_synced = try_autosync_topic_to_gradebook(db, user, updated)
     return {
         "record_id": updated.id,
         "lms_status": updated.lms_status,
         "lms_lesson_name": updated.lms_lesson_name,
         "lms_details": updated.lms_details,
+        "gradebook_topic_synced": topic_synced,
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
 
@@ -221,10 +224,12 @@ def retry_all_pending_lms(
     )
     synced_count = 0
     failed_count = 0
+    topics_synced = 0
     for rec in pending:
         sync_single_upload_record(db, user, rec)
         if rec.lms_status == "synced":
             synced_count += 1
+            topics_synced += try_autosync_topic_to_gradebook(db, user, rec)
         else:
             failed_count += 1
             if rec.lms_status == "auth_error":
@@ -233,6 +238,7 @@ def retry_all_pending_lms(
     return {
         "processed": len(pending),
         "synced": synced_count,
+        "gradebook_topics_synced": topics_synced,
         "failed": failed_count,
         "lms_health": inspect_lms_token(user, verify_online=False, db=db),
     }
