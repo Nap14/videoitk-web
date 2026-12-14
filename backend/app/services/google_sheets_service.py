@@ -24,11 +24,11 @@ import time as time_mod
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import quote
 
-from google.auth.transport.requests import Request
+from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
-from googleapiclient.discovery import build
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -52,9 +52,12 @@ SHEETS_SCOPES = [SHEETS_SCOPE, "openid", "https://www.googleapis.com/auth/userin
 REQUIRED_SHEETS_SCOPES = [SHEETS_SCOPE]
 
 SERVICE_TAB_NAMES = {"навігація", "навигация", "navigation"}
+SHEETS_API_URL = "https://sheets.googleapis.com/v4/spreadsheets"
+SHEETS_TIMEOUT_SECONDS = (10, 60)  # connect, read
 GRID_ROWS = 50  # header (~5 rows) + students; archive notes further down are never read
+FIRST_GRID_ROWS = 20  # enough for most groups; a longer list of students is read again up to GRID_ROWS
 MAX_GRID_COLS = 702  # ZZ, when the tab's size is unknown
-GRID_TABS_PER_REQUEST = 4  # grid data is heavy: a whole workbook in one response is tens of MB
+GRID_TABS_PER_REQUEST = 4  # grid data is heavy: only these tabs are held in memory as raw JSON at once
 CACHE_TTL_SECONDS = 60
 REMINDER_WINDOW_DAYS = 30
 DEFAULT_GREEN = {"red": 0.4157, "green": 0.6588, "blue": 0.3098}  # #6aa84f
@@ -195,10 +198,13 @@ def extract_spreadsheet_id(url_or_id: str) -> str:
     raise GradebookError("Не вдалося розпізнати посилання на Google Таблицю (очікується https://docs.google.com/spreadsheets/d/...)")
 
 
-# --- Reading (one HTTP request, short in-memory cache) ---------------------------------------
+# --- Reading (short in-memory cache) ---------------------------------------------------------
 
 _cache_lock = threading.Lock()
-# (user_id, spreadsheet_id, key) -> (stored_at, value); key is "__tabs__" or a tab title
+# One grid read at a time: the server has little memory, and the page asks for the same tabs in several
+# requests at once, so the second one waits and then takes the result of the first from the cache
+_grid_lock = threading.Lock()
+# (user_id, spreadsheet_id, key) -> (read_at, value); key is "__tabs__" or a tab title
 _cache: Dict[Tuple[int, str, str], Tuple[float, Any]] = {}
 
 
@@ -208,21 +214,59 @@ def invalidate_cache(user_id: int, spreadsheet_id: Optional[str] = None) -> None
             _cache.pop(k, None)
 
 
-def _cache_get(key: Tuple[int, str, str]) -> Any:
+def _cache_get(key: Tuple[int, str, str], not_before: Optional[float] = None) -> Any:
+    """A value younger than the TTL; with `not_before`, only one read from Google after that moment."""
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and time_mod.monotonic() - hit[0] < CACHE_TTL_SECONDS:
+        if hit and time_mod.monotonic() - hit[0] < CACHE_TTL_SECONDS and (not_before is None or hit[0] >= not_before):
             return hit[1]
     return None
 
 
-def _cache_put(key: Tuple[int, str, str], value: Any) -> None:
+def _cache_put(key: Tuple[int, str, str], value: Any, read_at: Optional[float] = None) -> None:
+    now = time_mod.monotonic()
     with _cache_lock:
-        _cache[key] = (time_mod.monotonic(), value)
+        for k in [k for k, (at, _) in _cache.items() if now - at >= CACHE_TTL_SECONDS]:
+            del _cache[k]  # expired tabs of other teachers must not pile up in memory
+        _cache[key] = (now if read_at is None else read_at, value)
 
 
-def _sheets_service(creds: Credentials) -> Any:
-    return build("sheets", "v4", credentials=creds, cache_discovery=False)
+class SheetsApiError(Exception):
+    """Google answered a Sheets request with an error."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+
+
+def _sheets_call(
+    creds: Credentials,
+    method: str,
+    spreadsheet_id: str,
+    suffix: str = "",
+    params: Optional[Dict[str, Any]] = None,
+    body: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    A Sheets REST call. Plain HTTP on purpose: the first request through googleapiclient costs about 70 MB
+    of memory, and the whole app has to fit into 256 MB.
+    """
+    with AuthorizedSession(creds) as session:
+        res = session.request(
+            method,
+            f"{SHEETS_API_URL}/{quote(spreadsheet_id, safe='')}{suffix}",
+            params={"prettyPrint": "false", **(params or {})},
+            json=body,
+            timeout=SHEETS_TIMEOUT_SECONDS,
+        )
+        if res.status_code >= 400:
+            try:
+                message = str(res.json()["error"]["message"])
+            except (ValueError, KeyError, TypeError):
+                message = res.reason or ""
+            raise SheetsApiError(res.status_code, message[:300])
+        data: Dict[str, Any] = res.json()
+        return data
 
 
 def quote_tab(title: str) -> str:
@@ -235,11 +279,11 @@ def is_service_tab(title: str) -> bool:
 
 def fetch_spreadsheet_meta(creds: Credentials, spreadsheet_id: str) -> Dict[str, Any]:
     """{"title": ..., "tabs": [{"sheet_id", "title", "index", "is_service"}]} without hidden tabs."""
-    res = (
-        _sheets_service(creds)
-        .spreadsheets()
-        .get(spreadsheetId=spreadsheet_id, fields="properties.title,sheets.properties(sheetId,title,index,hidden,gridProperties.columnCount)")
-        .execute()
+    res = _sheets_call(
+        creds,
+        "GET",
+        spreadsheet_id,
+        params={"fields": "properties.title,sheets.properties(sheetId,title,index,hidden,gridProperties.columnCount)"},
     )
     tabs = []
     for sh in res.get("sheets") or []:
@@ -287,67 +331,93 @@ def column_letter(n: int) -> str:
     return out
 
 
-def grid_range(title: str, column_count: int = 0) -> str:
+def grid_range(title: str, column_count: int = 0, rows: int = GRID_ROWS) -> str:
     cols = min(column_count, MAX_GRID_COLS) if column_count > 0 else MAX_GRID_COLS
-    return f"{quote_tab(title)}!A1:{column_letter(cols)}{GRID_ROWS}"
+    return f"{quote_tab(title)}!A1:{column_letter(cols)}{rows}"
 
 
 def fetch_tabs_grid(
-    creds: Credentials,
-    spreadsheet_id: str,
-    tab_titles: Sequence[str],
-    column_counts: Optional[Dict[str, int]] = None,
+    creds: Credentials, spreadsheet_id: str, tab_titles: Sequence[str], column_counts: Dict[str, int], rows: int
 ) -> Dict[str, Dict[str, Any]]:
-    """Raw grid JSON of several tabs, a few tabs per spreadsheets.get call: {title: sheet_json}."""
-    titles = [t for t in dict.fromkeys(tab_titles) if t]
-    counts = column_counts or {}
-    out: Dict[str, Dict[str, Any]] = {}
-    service = _sheets_service(creds) if titles else None
-    for i in range(0, len(titles), GRID_TABS_PER_REQUEST):
-        chunk = titles[i : i + GRID_TABS_PER_REQUEST]
-        res = (
-            service.spreadsheets()  # type: ignore[union-attr]
-            .get(
-                spreadsheetId=spreadsheet_id,
-                ranges=[grid_range(t, counts.get(t, 0)) for t in chunk],
-                includeGridData=True,
-                fields=GRID_FIELDS,
-            )
-            .execute()
-        )
-        for sh in res.get("sheets") or []:
-            out[str((sh.get("properties") or {}).get("title") or "")] = sh
+    """Raw grid JSON of the first `rows` rows of several tabs: {title: sheet_json}."""
+    res = _sheets_call(
+        creds,
+        "GET",
+        spreadsheet_id,
+        params={
+            "ranges": [grid_range(t, column_counts.get(t, 0), rows) for t in tab_titles],
+            "includeGridData": "true",
+            "fields": GRID_FIELDS,
+        },
+    )
+    return {str((sh.get("properties") or {}).get("title") or ""): sh for sh in res.get("sheets") or []}
+
+
+def _read_tabs(
+    creds: Credentials, spreadsheet_id: str, tab_titles: Sequence[str], column_counts: Dict[str, int]
+) -> Dict[str, "ParsedTab"]:
+    """
+    Reads FIRST_GRID_ROWS rows, and up to GRID_ROWS only for the tabs whose list of students did not end
+    there: the empty name that ends the list must itself be among the rows we have read.
+    """
+    today = today_school()
+    out: Dict[str, ParsedTab] = {}
+    todo = list(tab_titles)
+    for rows in (FIRST_GRID_ROWS, GRID_ROWS):
+        if not todo:
+            break
+        raw = fetch_tabs_grid(creds, spreadsheet_id, todo, column_counts, rows)
+        longer: List[str] = []
+        for t in todo:
+            sheet = raw.pop(t, None)
+            if sheet is None:
+                continue
+            tab = parse_gradebook_tab(sheet, today=today)
+            if rows < GRID_ROWS and tab.first_student_row + len(tab.students) >= rows:
+                longer.append(t)
+            else:
+                out[t] = tab
+        todo = longer
     return out
 
 
 def get_parsed_tabs(
     user: User, creds: Credentials, spreadsheet_id: str, tab_titles: Sequence[str], refresh: bool = False
 ) -> Dict[str, "ParsedTab"]:
-    today = today_school()
+    """With `refresh`, every tab was read from Google after this call began."""
+    not_before = time_mod.monotonic() if refresh else None
     out: Dict[str, ParsedTab] = {}
-    missing: List[str] = []
-    for t in dict.fromkeys(tab_titles):
-        hit = None if refresh else _cache_get((user.id, spreadsheet_id, t))
-        if hit is not None:
-            out[t] = hit
-        else:
-            missing.append(t)
-    if missing:
-        meta = list_spreadsheet_tabs(user, creds, spreadsheet_id)
-        counts = {t["title"]: int(t.get("column_count") or 0) for t in meta["tabs"]}
-        raw = fetch_tabs_grid(creds, spreadsheet_id, missing, counts)
-        for t in missing:
-            if t not in raw:
+
+    def take_cached(titles: Iterable[str]) -> List[str]:
+        missing = []
+        for t in titles:
+            hit = _cache_get((user.id, spreadsheet_id, t), not_before)
+            if hit is None:
+                missing.append(t)
+            else:
+                out[t] = hit
+        return missing
+
+    missing = take_cached(dict.fromkeys(t for t in tab_titles if t))
+    if not missing:
+        return out
+    meta = list_spreadsheet_tabs(user, creds, spreadsheet_id)
+    counts = {t["title"]: int(t.get("column_count") or 0) for t in meta["tabs"]}
+    for i in range(0, len(missing), GRID_TABS_PER_REQUEST):
+        with _grid_lock:
+            chunk = take_cached(missing[i : i + GRID_TABS_PER_REQUEST])  # another request may have just read them
+            if not chunk:
                 continue
-            parsed = parse_gradebook_tab(raw[t], today=today)
-            _cache_put((user.id, spreadsheet_id, t), parsed)
-            out[t] = parsed
+            read_at = time_mod.monotonic()
+            for t, tab in _read_tabs(creds, spreadsheet_id, chunk, counts).items():
+                _cache_put((user.id, spreadsheet_id, t), tab, read_at)
+                out[t] = tab
     return out
 
 
 # --- Parsing ---------------------------------------------------------------------------------
 
-@dataclass
+@dataclass(slots=True)
 class LessonColumn:
     class_col: int
     extra_col: Optional[int]
@@ -357,7 +427,7 @@ class LessonColumn:
     topic_col: int  # top-left cell of the (merged) topic range
 
 
-@dataclass
+@dataclass(slots=True)
 class StudentCell:
     attended: bool = False
     class_grade: Optional[int] = None
@@ -366,7 +436,7 @@ class StudentCell:
     extra_raw: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class StudentRow:
     row_idx: int
     number: str
@@ -894,9 +964,7 @@ def apply_gradebook_updates(
         raise GradebookError(f"Вкладку «{tab_title}» не знайдено в таблиці", 404)
     reqs = build_update_requests(fresh, topic_updates, cell_updates)
     if reqs:
-        _sheets_service(creds).spreadsheets().batchUpdate(
-            spreadsheetId=spreadsheet_id, body={"requests": reqs}
-        ).execute()
+        _sheets_call(creds, "POST", spreadsheet_id, ":batchUpdate", body={"requests": reqs})
     invalidate_cache(user.id, spreadsheet_id)
     return len(reqs)
 

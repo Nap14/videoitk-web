@@ -46,31 +46,19 @@ def fake_sheets(monkeypatch):  # type: ignore[no-untyped-def]
     """Google is replaced by the fixture tab; batchUpdate bodies are recorded."""
     sent: List[Dict[str, Any]] = []
 
-    class _Exec:
-        def __init__(self, result: Any):
-            self.result = result
-
-        def execute(self) -> Any:
-            return self.result
-
-    class _Sheets:
-        def get(self, spreadsheetId: str, **kw: Any) -> _Exec:  # noqa: N803
-            if kw.get("includeGridData"):
-                return _Exec({"sheets": [build_sheet()]})
-            return _Exec({"properties": {"title": "Журнал"}, "sheets": [
-                {"properties": {"sheetId": 1, "title": "Навігація", "index": 0}},
-                {"properties": {"sheetId": 77, "title": TAB, "index": 1}},
-            ]})
-
-        def batchUpdate(self, spreadsheetId: str, body: Dict[str, Any]) -> _Exec:  # noqa: N802, N803
+    def call(creds: Any, method: str, spreadsheet_id: str, suffix: str = "", params: Any = None, body: Any = None) -> Any:
+        if method == "POST":
+            assert suffix == ":batchUpdate"
             sent.append(body)
-            return _Exec({})
+            return {}
+        if params.get("includeGridData"):
+            return {"sheets": [build_sheet()]}
+        return {"properties": {"title": "Журнал"}, "sheets": [
+            {"properties": {"sheetId": 1, "title": "Навігація", "index": 0}},
+            {"properties": {"sheetId": 77, "title": TAB, "index": 1}},
+        ]}
 
-    class _Service:
-        def spreadsheets(self) -> _Sheets:
-            return _Sheets()
-
-    monkeypatch.setattr(gs, "_sheets_service", lambda creds: _Service())
+    monkeypatch.setattr(gs, "_sheets_call", call)
     monkeypatch.setattr(gs, "get_valid_sheets_credentials", lambda user: object())
     monkeypatch.setattr("app.api.gradebook.get_valid_sheets_credentials", lambda user: object())
     monkeypatch.setattr(gs, "today_school", lambda: date(2026, 12, 11))

@@ -26,6 +26,7 @@ from app.services.google_sheets_service import (
     CellUpdate,
     GradebookError,
     ParsedTab,
+    SheetsApiError,
     TopicUpdate,
     apply_gradebook_updates,
     auto_bind_obvious_tabs,
@@ -102,8 +103,7 @@ def _sheet_or_400(user: User) -> str:
 
 def _google_error(exc: Exception) -> HTTPException:
     logger.warning("Google Sheets request failed: %s", exc)
-    status = getattr(getattr(exc, "resp", None), "status", None)
-    if status in (403, 404):
+    if isinstance(exc, SheetsApiError) and exc.status in (403, 404):
         return HTTPException(status_code=400, detail="Немає доступу до таблиці або її не знайдено")
     return HTTPException(status_code=502, detail="Google Sheets тимчасово недоступний, спробуйте ще раз")
 
