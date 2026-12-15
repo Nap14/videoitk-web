@@ -23,7 +23,7 @@ from app.core.security import (
 from app.models.entities import Invite, User
 from app.services.google_calendar_service import inspect_calendar_status
 from app.services.google_sheets_service import inspect_gradebook_status
-from app.services.invite_service import create_invite, find_usable_invite, serialize_invite
+from app.services.invite_service import create_invite, find_usable_invite, serialize_invite, take_invite_place
 from app.services.lms_service import (
     clean_lms_token,
     get_effective_school_id,
@@ -51,9 +51,11 @@ class ChangePasswordRequest(BaseModel):
 
 class CreateInviteRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
-    # teacher / admin: single-use registration link; preview: reusable link to the demo (no account)
+    # teacher / admin: registration link; preview: reusable link to the demo (no account)
     role: Literal["teacher", "admin", "preview"] = "teacher"
     expires_in_days: Optional[int] = Field(default=None, ge=1, le=30)
+    # How many people may register with the link: only for teachers and without a fixed address
+    max_uses: int = Field(default=1, ge=1, le=50)
 
 
 class LoginRequest(BaseModel):
@@ -89,13 +91,14 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
 
 @router.post("/register")
 def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Registration is invite-only: an admin creates a single-use link in «Керування»."""
+    """Registration is invite-only: an admin creates a link in «Керування»."""
     invite = find_usable_invite(db, req.invite_token)
+    no_invite = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Реєстрація можлива лише за дійсним запрошенням від адміністратора",
+    )
     if not invite:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Реєстрація можлива лише за дійсним запрошенням від адміністратора",
-        )
+        raise no_invite
 
     if invite.role == "preview":
         raise HTTPException(
@@ -132,8 +135,9 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
     )
     db.add(user)
     db.flush()
-    invite.used_at = datetime.now(timezone.utc)
-    invite.used_by_user_id = user.id
+    if not take_invite_place(db, invite, user):
+        db.rollback()
+        raise no_invite
     db.commit()
     db.refresh(user)
 
@@ -257,7 +261,11 @@ def create_invite_endpoint(
             raise HTTPException(status_code=400, detail="Введіть коректну email-адресу")
         if db.query(User).filter(User.email == email).first():
             raise HTTPException(status_code=409, detail="Користувач із такою поштою вже існує")
-    inv, raw = create_invite(db, user, email=email, expires_in_days=req.expires_in_days, role=req.role)
+    if req.max_uses > 1 and (email or req.role != "teacher"):
+        raise HTTPException(status_code=400, detail="На кілька людей можна створити лише запрошення викладача без пошти")
+    inv, raw = create_invite(
+        db, user, email=email, expires_in_days=req.expires_in_days, role=req.role, max_uses=req.max_uses
+    )
     # The raw token is returned ONCE; the frontend builds the link from its own origin.
     return {"invite": serialize_invite(inv), "token": raw}
 
@@ -267,7 +275,7 @@ def revoke_invite(invite_id: int, user: User = Depends(require_admin), db: Sessi
     inv = db.query(Invite).filter(Invite.id == invite_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Запрошення не знайдено")
-    if not inv.used_at and not inv.revoked_at:
+    if inv.used_count < inv.max_uses and not inv.revoked_at:
         inv.revoked_at = datetime.now(timezone.utc)
         db.commit()
     return {"invite": serialize_invite(inv)}

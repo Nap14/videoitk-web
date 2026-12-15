@@ -152,7 +152,7 @@ class ScheduleSlot(Base):
 
 
 class Invite(Base):
-    """Single-use registration link created by an admin. Only the SHA-256 of the token is stored."""
+    """Registration link created by an admin, for one or several people. Only the SHA-256 of the token is stored."""
     __tablename__ = "invites"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -162,6 +162,9 @@ class Invite(Base):
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
+    max_uses = Column(Integer, nullable=False, default=1, server_default="1")
+    used_count = Column(Integer, nullable=False, default=0, server_default="0")
+    # the latest registration
     used_at = Column(DateTime(timezone=True), nullable=True)
     used_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)

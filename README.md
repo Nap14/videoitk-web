@@ -10,7 +10,7 @@ The interface is in Ukrainian.
 
 - **Invite-only accounts.** There is no open sign-up: an admin sends an invite link.
   Invite types:
-  - **teacher**: a regular account;
+  - **teacher**: a regular account; one link can be for up to 50 people;
   - **admin**: manages the school's settings and invites;
   - **preview**: a reusable link that opens a demo without signing in.
 - **Preview mode.** A preview link opens the full interface with random demo data, running entirely in the browser.

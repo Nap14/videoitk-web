@@ -71,7 +71,7 @@ def test_upgrade_tolerates_invites_table_created_by_create_all(tmp_path) -> None
 
     command.upgrade(cfg, "head")
     con = sqlite3.connect(db)
-    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0007_user_features"
+    assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0008_invite_max_uses"
     idx = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE tbl_name='invites' AND type='index'")}
     assert {"ix_invites_id", "ix_invites_token_hash"} <= idx
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -96,3 +96,23 @@ def test_school_settings_row_exists_after_startup(client) -> None:
 
     with SessionLocal() as db:
         assert db.query(SchoolSettings).filter(SchoolSettings.id == 1).count() == 1
+
+
+def test_used_invites_stay_used_after_the_places_migration(tmp_path) -> None:
+    db = tmp_path / "invites.db"
+    cfg = _cfg(f"sqlite:///{db}")
+    command.upgrade(cfg, "0007_user_features")
+    con = sqlite3.connect(db)
+    now = "2026-12-01 10:00:00"
+    for i, used in ((1, now), (2, None)):
+        con.execute(
+            "INSERT INTO invites (id,token_hash,role,created_at,expires_at,used_at) VALUES (?,?,'teacher',?,?,?)",
+            (i, f"h{i}", now, now, used),
+        )
+    con.commit()
+    con.close()
+
+    command.upgrade(cfg, "head")
+    con = sqlite3.connect(db)
+    assert con.execute("SELECT id, max_uses, used_count FROM invites ORDER BY id").fetchall() == [(1, 1, 1), (2, 1, 0)]
+    con.close()
