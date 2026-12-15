@@ -12,10 +12,13 @@ const STATUS_LABEL: Record<InviteItem['status'], { text: string; cls: string }> 
 
 type InviteRole = 'teacher' | 'admin' | 'preview';
 
+const MAX_PEOPLE = 50;
+
 const ROLE_LABEL: Record<string, string> = { teacher: 'Викладач', admin: 'Адміністратор', preview: 'Перегляд' };
 
 const ROLE_HINT: Record<InviteRole, string> = {
-  teacher: 'Одноразове посилання: людина реєструється як викладач.',
+  teacher:
+    'За посиланням реєструються як викладач. На кількох людей воно діє для всіх, у кого воно є, доки не закінчаться місця.',
   admin: 'Одноразове посилання: людина реєструється як адміністратор школи (бачить налаштування школи й запрошення).',
   preview:
     'Посилання на режим перегляду: без реєстрації й логіну, з вигаданими даними, нічого не зберігається. Діє для всіх, у кого воно є, доки не спливе або ви його не скасуєте.',
@@ -33,10 +36,14 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
   const [role, setRole] = useState<InviteRole>('teacher');
   const [email, setEmail] = useState('');
   const [days, setDays] = useState(7);
+  const [people, setPeople] = useState('1');
   const [newLink, setNewLink] = useState('');
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // an admin invite and an invite for one address are always for one person
+  const forSeveral = role === 'teacher' && !email.trim();
 
   const load = async () => {
     try {
@@ -59,11 +66,17 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
     try {
       const res = await apiFetch<{ invite: InviteItem; token: string }>('/api/auth/invites', {
         method: 'POST',
-        body: JSON.stringify({ email: role === 'preview' ? null : email.trim() || null, expires_in_days: days, role }),
+        body: JSON.stringify({
+          email: role === 'preview' ? null : email.trim() || null,
+          expires_in_days: days,
+          role,
+          max_uses: forSeveral ? Number(people) : 1,
+        }),
       });
       const param = role === 'preview' ? 'preview' : 'invite';
       setNewLink(`${window.location.origin}/?${param}=${encodeURIComponent(res.token)}`);
       setEmail('');
+      setPeople('1');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не вдалося створити запрошення');
@@ -82,7 +95,7 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
   };
 
   const handleRevoke = async (id: number) => {
-    if (!window.confirm('Скасувати це запрошення? Посилання перестане працювати.')) return;
+    if (!window.confirm('Скасувати це запрошення? Посилання перестане працювати. Уже створені акаунти залишаться.')) return;
     await apiFetch(`/api/auth/invites/${id}`, { method: 'DELETE' });
     await load();
   };
@@ -94,8 +107,8 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
         <h2 id="invites-title" className="text-lg font-bold text-white">Запрошення</h2>
       </div>
       <p className="mb-4 text-xs leading-relaxed text-slate-400">
-        Реєстрація відкрита лише за посиланням. Посилання для викладача чи адміністратора одноразове, і його можна
-        прив&apos;язати до конкретної пошти — тоді зареєструватися зможе тільки власник цієї адреси.
+        Реєстрація відкрита лише за посиланням. Посилання для викладачів можна зробити на кілька людей
+        або прив&apos;язати до конкретної пошти — тоді зареєструватися зможе тільки власник цієї адреси.
       </p>
 
       <form onSubmit={handleCreate} className="flex flex-wrap items-end gap-2.5">
@@ -126,6 +139,24 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
               onChange={(e) => setEmail(e.target.value)}
               placeholder="teacher@gmail.com"
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500"
+            />
+          </div>
+        )}
+        {forSeveral && (
+          <div>
+            <label htmlFor={`${uid}-people`} className="mb-1 block text-xs font-medium text-slate-300">
+              Скільки людей
+            </label>
+            <input
+              id={`${uid}-people`}
+              type="number"
+              required
+              min={1}
+              max={MAX_PEOPLE}
+              step={1}
+              value={people}
+              onChange={(e) => setPeople(e.target.value)}
+              className="w-24 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
             />
           </div>
         )}
@@ -204,6 +235,11 @@ export const InvitesCard: React.FC<{ isSuperadmin?: boolean }> = ({ isSuperadmin
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] ${STATUS_LABEL[inv.status].cls}`}>
                       {STATUS_LABEL[inv.status].text}
                     </span>
+                    {inv.max_uses > 1 && (
+                      <span className="ml-1.5 whitespace-nowrap text-[11px] text-slate-400" title="Зареєструвалися / усього місць">
+                        {inv.used_count} з {inv.max_uses}
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 pr-2 text-slate-400">
                     {inv.status === 'used' ? formatDate(inv.used_at) : formatDate(inv.expires_at)}

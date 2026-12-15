@@ -244,6 +244,8 @@ export interface InviteItem {
   expires_at: string | null;
   used_at: string | null;
   used_by_user_id: number | null;
+  max_uses: number;
+  used_count: number;
 }
 
 // --- Gradebook (Google Sheets) ---
