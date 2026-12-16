@@ -161,7 +161,7 @@ export interface SchoolCover {
   height: number;
   is_shared: boolean;
   owner_name: string;
-  /** Names of the teachers who have it in the schedule or calendar titles */
+  /** Names of the teachers who have it in the schedule or calendar titles, or uploaded a video with it lately */
   used_by: string[];
   /** The same number = exactly the same picture; null = no copies */
   copy_group: number | null;
