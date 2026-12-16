@@ -151,6 +151,33 @@ def test_only_unused_covers_are_deleted_all_or_none(client, make_user) -> None:
     assert client.post(url, headers=admin, json={"ids": [free]}).status_code == 404
 
 
+def test_upload_starts_even_if_the_cover_was_deleted_meanwhile(client, make_user, monkeypatch) -> None:
+    monkeypatch.setattr("app.api.uploads.get_valid_youtube_credentials", lambda *_: (object(), "shared"))
+    monkeypatch.setattr("app.api.uploads.init_resumable_upload", lambda **_: "https://upload.example.test/1")
+    admin, a = make_user(role="admin"), make_user()
+    cover = _upload(client, a, "soon-gone.png", "#a1a2a3")
+    body = {
+        "folder_name": "x.mp4",
+        "lesson_date_str": "14.12.2026 18:00",
+        "course_name": "Python",
+        "file_size_bytes": 10,
+        "thumbnail_id": cover,
+    }
+    used = client.post("/api/uploads/init", headers=a, json=body)
+    assert used.status_code == 200, used.text
+    with SessionLocal() as db:
+        record = db.get(UploadRecord, used.json()["record_id"])
+        assert record.thumbnail_id == cover
+        record.youtube_status = "uploaded"
+        db.commit()
+
+    assert client.post("/api/admin/covers/delete", headers=admin, json={"ids": [cover]}).status_code == 200
+    late = client.post("/api/uploads/init", headers=a, json=body)  # the page was opened before
+    assert late.status_code == 200, late.text
+    with SessionLocal() as db:
+        assert db.get(UploadRecord, late.json()["record_id"]).thumbnail_id is None
+
+
 def test_owner_cannot_take_away_a_cover_that_others_use(client, make_user) -> None:
     owner, other = make_user(), make_user()
     cover = _upload(client, owner, "shared.png", "#919293")
