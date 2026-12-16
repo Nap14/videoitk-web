@@ -134,15 +134,16 @@ def test_merge_rejects_a_missing_cover_and_a_single_one(client, make_user) -> No
 
 def test_only_unused_covers_are_deleted_all_or_none(client, make_user) -> None:
     admin, a = make_user(role="admin"), make_user()
-    used, free, uploading = (_upload(client, a, f"{n}.png", c) for n, c in (("u", "#616263"), ("f", "#717273"), ("v", "#818283")))
+    used, free, recent = (_upload(client, a, f"{n}.png", c) for n, c in (("u", "#616263"), ("f", "#717273"), ("v", "#818283")))
     _add(_slot(a, used))
-    _add(UploadRecord(user_id=_uid(a), folder_name="now", youtube_status="uploading", thumbnail_id=uploading))
-    _add(UploadRecord(user_id=_uid(a), folder_name="old", youtube_status="uploaded", thumbnail_id=free))
+    _add(UploadRecord(user_id=_uid(a), folder_name="now", youtube_status="uploaded", thumbnail_id=recent))
+    long_ago = datetime.now(timezone.utc) - timedelta(days=61)
+    _add(UploadRecord(user_id=_uid(a), folder_name="old", youtube_status="uploaded", thumbnail_id=free, created_at=long_ago))
     url = "/api/admin/covers/delete"
 
     r = client.post(url, headers=admin, json={"ids": [used, free]})
     assert r.status_code == 409 and "u.png" in r.json()["detail"]
-    assert client.post(url, headers=admin, json={"ids": [uploading]}).status_code == 409
+    assert client.post(url, headers=admin, json={"ids": [recent]}).status_code == 409
     assert free in _listed(client, admin)
 
     path = _file(free)
@@ -168,7 +169,7 @@ def test_upload_starts_even_if_the_cover_was_deleted_meanwhile(client, make_user
     with SessionLocal() as db:
         record = db.get(UploadRecord, used.json()["record_id"])
         assert record.thumbnail_id == cover
-        record.youtube_status = "uploaded"
+        record.created_at = datetime.now(timezone.utc) - timedelta(days=61)
         db.commit()
 
     assert client.post("/api/admin/covers/delete", headers=admin, json={"ids": [cover]}).status_code == 200

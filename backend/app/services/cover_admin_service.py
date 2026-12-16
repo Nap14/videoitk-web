@@ -1,7 +1,7 @@
 """Covers of the whole school: who uses them, joining copies, deleting the ones nobody uses.
 
-A cover is in use when a weekly lesson or a saved calendar title points to it, or a video is being uploaded
-with it right now. Finished uploads do not count: YouTube already has its own copy of the image.
+A cover is in use when a weekly lesson or a saved calendar title points to it, or a video was uploaded with it
+lately: some teachers keep no schedule and pick the cover by hand every time.
 """
 from __future__ import annotations
 
@@ -20,8 +20,7 @@ from app.services.thumbnail_service import get_thumbnail_file_path
 
 logger = logging.getLogger("videoitk.covers")
 
-# an upload session that is older was abandoned
-UPLOAD_IN_PROGRESS = timedelta(days=1)
+RECENT_UPLOAD = timedelta(days=60)  # the text in CoversCard.tsx names this number
 
 
 class CoverInUseError(Exception):
@@ -46,8 +45,7 @@ def cover_usage(db: Session, cover_ids: Optional[Sequence[int]] = None) -> Dict[
         select(UploadRecord.thumbnail_id, UploadRecord.user_id, func.count(UploadRecord.id))
         .where(
             UploadRecord.thumbnail_id.is_not(None),
-            UploadRecord.youtube_status == "uploading",
-            UploadRecord.created_at >= datetime.now(timezone.utc) - UPLOAD_IN_PROGRESS,
+            UploadRecord.created_at >= datetime.now(timezone.utc) - RECENT_UPLOAD,
         )
         .group_by(UploadRecord.thumbnail_id, UploadRecord.user_id)
     )
