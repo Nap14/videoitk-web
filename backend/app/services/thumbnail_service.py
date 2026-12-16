@@ -5,8 +5,10 @@ import os
 import re
 import uuid
 from pathlib import Path
+from typing import Optional
 
 from PIL import Image
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -112,6 +114,18 @@ def process_and_store_thumbnail(
     db.commit()
     db.refresh(thumb)
     return thumb
+
+
+def usable_thumbnail_id(db: Session, user: User, thumb_id: Optional[int]) -> Optional[int]:
+    """The same id if this teacher can use the cover, None if not or if it was deleted while their page was open."""
+    if thumb_id is None:
+        return None
+    thumb = (
+        db.query(Thumbnail)
+        .filter(Thumbnail.id == thumb_id, or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)))
+        .first()
+    )
+    return thumb.id if thumb else None
 
 
 def get_thumbnail_file_path(user_id: int, thumb: Thumbnail) -> Path:

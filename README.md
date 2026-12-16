@@ -23,8 +23,10 @@ The interface is in Ukrainian.
 - **SendPulse LMS sync.** After an upload, the lesson's video buttons in the LMS are updated.
   A header indicator shows whether the LMS token is valid, expiring or expired.
 - **Cover gallery.** Drag-and-drop thumbnails, automatically compressed under YouTube's 2 MB limit.
+  Admins see every teacher's covers: they can join copies into one and delete those nobody uses.
 - **Google Calendar sync** (behind a feature flag) to keep the schedule in step with the school calendar.
-- **History and stats.** Upload history with CSV export, and usage stats for the superadmin.
+- **History and stats.** Upload history with CSV export, and usage stats for the superadmin,
+  including how full the hosting plan's disk is (`STORAGE_LIMIT_MB`, `STORAGE_ROOT`).
 
 ## Stack
 

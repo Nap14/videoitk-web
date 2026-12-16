@@ -6,10 +6,12 @@ import { Table } from './components/table.component';
 export class StatsPage extends BasePage {
   readonly heading: Locator;
   readonly users: Table;
+  readonly storage: Locator;
 
   constructor(page: Page) {
     super(page);
     this.heading = page.getByRole('heading', { name: 'Статистика використання' });
+    this.storage = page.getByRole('region', { name: 'Місце на диску' });
     this.users = new Table(page.getByRole('table'));
   }
 }

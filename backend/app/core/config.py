@@ -118,6 +118,13 @@ class Settings:
         self.INVITE_EXPIRE_DAYS: int = int(os.getenv("INVITE_EXPIRE_DAYS", "7"))
         self.MAX_THUMBNAIL_UPLOAD_BYTES: int = 20 * 1024 * 1024
 
+        # «Статистика» → disk: what the hosting plan allows (0 = unknown), the folder the plan counts, backups
+        self.STORAGE_LIMIT_MB: int = int(os.getenv("STORAGE_LIMIT_MB", "").strip() or 0)
+        storage_root = os.getenv("STORAGE_ROOT", "").strip()
+        self.STORAGE_ROOT: Optional[Path] = Path(storage_root) if storage_root else None
+        backup_dir = os.getenv("BACKUP_DIR", "").strip()
+        self.BACKUP_DIR: Optional[Path] = Path(backup_dir) if backup_dir else None
+
         # Optional shared YouTube credentials at data/shared/ for single-channel school mode
         self.SHARED_DIR: Path = self.DATA_DIR / "shared"
         self.SHARED_DIR.mkdir(parents=True, exist_ok=True)

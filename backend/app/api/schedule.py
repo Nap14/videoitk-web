@@ -6,13 +6,12 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.entities import CourseAlias, ScheduleSlot, Thumbnail, User
+from app.models.entities import CourseAlias, ScheduleSlot, User
 from app.services.calendar_parser import normalize_alias_key
 from app.services.google_calendar_service import upsert_course_alias
 from app.services.schedule_matcher import (
@@ -26,6 +25,7 @@ from app.services.schedule_matcher import (
     set_slot_course,
     time_to_hhmm,
 )
+from app.services.thumbnail_service import usable_thumbnail_id
 
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 
@@ -94,17 +94,6 @@ def _resolve_payload_time(payload: SlotPayload, user: User) -> tuple[str, Any, s
     school_tz = settings.SCHOOL_TIMEZONE
     slot_day, slot_hhmm = convert_weekly_slot_tz(day, norm_time, input_tz, school_tz)
     return slot_day, hhmm_to_time(slot_hhmm), school_tz
-
-
-def _validated_thumbnail_id(db: Session, user: User, thumb_id: Optional[int]) -> Optional[int]:
-    if thumb_id is None:
-        return None
-    thumb = (
-        db.query(Thumbnail)
-        .filter(Thumbnail.id == thumb_id, or_(Thumbnail.user_id == user.id, Thumbnail.is_shared.is_(True)))
-        .first()
-    )
-    return thumb.id if thumb else None
 
 
 def _conflict_or_none(
@@ -205,7 +194,7 @@ def create_slot(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     slot_day, slot_time, slot_tz = _resolve_payload_time(payload, user)
-    thumb_id = _validated_thumbnail_id(db, user, payload.thumbnail_id)
+    thumb_id = usable_thumbnail_id(db, user, payload.thumbnail_id)
     tabs = course_tabs(db, user)
     _conflict_or_none(db, user, slot_day, slot_time, exclude_id=None, overwrite=payload.overwrite)
 
@@ -266,7 +255,7 @@ def update_slot(
     slot.start_time = slot_time
     slot.timezone = slot_tz
     set_slot_course(slot, payload.course_name.strip(), tabs, keep_tab_for_new_course=True)
-    _apply_payload(slot, payload, _validated_thumbnail_id(db, user, payload.thumbnail_id))
+    _apply_payload(slot, payload, usable_thumbnail_id(db, user, payload.thumbnail_id))
     db.flush()
     _share_gradebook_tab(db, user, slot, payload)
     db.commit()

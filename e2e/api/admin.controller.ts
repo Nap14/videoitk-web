@@ -7,6 +7,14 @@ export class AdminController extends BaseController {
     return this.send('GET', '/api/admin/stats');
   }
 
+  storage(): Promise<APIResponse> {
+    return this.send('GET', '/api/admin/storage');
+  }
+
+  deleteCovers(ids: number[]): Promise<APIResponse> {
+    return this.send('POST', '/api/admin/covers/delete', { ids });
+  }
+
   setFeature(userId: number, feature: string, enabled: boolean): Promise<APIResponse> {
     return this.send('PUT', `/api/admin/users/${userId}/features/${feature}`, { enabled });
   }

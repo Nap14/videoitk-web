@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, CheckCircle2, Info, RefreshCw, XCircle } from 'lucide-react';
+import { StorageCard } from '../components/StorageCard';
 import { apiFetch } from '../lib/api';
 
 interface TeacherStats {
@@ -127,6 +128,8 @@ export const StatsPage: React.FC = () => {
           <Tile label="Синхронізовано в LMS" value={t.lms_synced} />
         </div>
       )}
+
+      <StorageCard />
 
       {data && (
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">

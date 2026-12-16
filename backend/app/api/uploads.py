@@ -20,6 +20,7 @@ from app.models.entities import UploadRecord, User
 from app.services.google_sheets_service import try_autosync_topic_to_gradebook
 from app.services.lms_service import inspect_lms_token
 from app.services.schedule_matcher import file_fingerprint, preview_scanned_folders
+from app.services.thumbnail_service import usable_thumbnail_id
 from app.services.youtube_service import (
     apply_post_upload_actions,
     get_valid_youtube_credentials,
@@ -169,7 +170,7 @@ def init_upload_endpoint(
         course_name=req.course_name,
         part_suffix=req.part_suffix,
         lms_course_id=req.lms_course_id,
-        thumbnail_id=req.thumbnail_id,
+        thumbnail_id=usable_thumbnail_id(db, user, req.thumbnail_id),
         youtube_status="uploading",
         lms_status="pending",
         resumable_upload_url=upload_url,

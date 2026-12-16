@@ -19,6 +19,7 @@ from app.core.security import (
     is_admin,
 )
 from app.models.entities import Thumbnail, User
+from app.services.cover_admin_service import used_by_others
 from app.services.thumbnail_service import (
     delete_user_thumbnail,
     get_thumbnail_file_path,
@@ -58,6 +59,17 @@ def serialize_thumbnail(t: Thumbnail, current_user_id: int) -> Dict[str, Any]:
         "owner_name": t.user.name if t.user else "",
         "created_at": t.created_at.isoformat() if t.created_at else None,
     }
+
+
+def _require_not_used_by_others(db: Session, thumb: Thumbnail, action: str) -> None:
+    """Without the cover the other teachers' lessons would silently lose their image."""
+    others = used_by_others(db, thumb)
+    if others:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Не можна {action}: обкладинку «{thumb.name}» використовують інші викладачі ({others}). "
+            "Адміністратор може замінити її іншою.",
+        )
 
 
 @router.get("")
@@ -118,6 +130,8 @@ def toggle_thumbnail_share(
         raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
     if thumb.user_id != user.id and not is_admin(user):
         raise HTTPException(status_code=403, detail="Ви можете змінювати доступ лише до власних обкладинок")
+    if not req.is_shared:
+        _require_not_used_by_others(db, thumb, "зробити приватною")
     thumb.is_shared = req.is_shared
     db.commit()
     db.refresh(thumb)
@@ -156,6 +170,9 @@ def delete_thumbnail(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    thumb = db.query(Thumbnail).filter(Thumbnail.id == thumb_id, Thumbnail.user_id == user.id).first()
+    if thumb:
+        _require_not_used_by_others(db, thumb, "видалити")
     ok = delete_user_thumbnail(db, user, thumb_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Обкладинку не знайдено")
