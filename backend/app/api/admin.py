@@ -19,6 +19,7 @@ from app.core.features import FEATURES, feature_enabled
 from app.core.secret_store import get_shared_youtube_token, get_user_youtube_token
 from app.core.security import require_superadmin
 from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User, UserFeature
+from app.services.storage_service import storage_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -120,6 +121,23 @@ def usage_stats(_: User = Depends(require_superadmin), db: Session = Depends(get
             "lms_synced": sum(t["lms_synced"] for t in teachers),
         },
         "teachers": teachers,
+    }
+
+
+@router.get("/storage")
+def storage(
+    refresh: bool = False, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    covers = (
+        db.query(User.name, func.count(Thumbnail.id), func.sum(Thumbnail.size_bytes))
+        .join(Thumbnail, Thumbnail.user_id == User.id)
+        .group_by(User.id, User.name)
+        .order_by(func.sum(Thumbnail.size_bytes).desc())
+        .all()
+    )
+    return {
+        **storage_usage(db, refresh=refresh),
+        "covers_by_teacher": [{"name": name, "count": count, "bytes": int(size or 0)} for name, count, size in covers],
     }
 
 

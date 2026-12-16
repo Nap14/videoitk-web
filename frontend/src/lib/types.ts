@@ -151,6 +151,22 @@ export interface ThumbnailItem {
   created_at: string | null;
 }
 
+/** A cover as an admin sees it in «Керування» (GET /api/admin/covers) */
+export interface SchoolCover {
+  id: number;
+  image_url: string;
+  name: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  is_shared: boolean;
+  owner_name: string;
+  /** Names of the teachers who have it in the schedule or calendar titles */
+  used_by: string[];
+  /** The same number = exactly the same picture; null = no copies */
+  copy_group: number | null;
+}
+
 export interface ScheduleSlotItem {
   id: number;
   /** Day/time in the requested (teacher's current) timezone, for the current week */

@@ -34,6 +34,9 @@ if [ ! -f .env ]; then
 DATA_DIR=$HOME/videoitk/data
 BACKUP_DIR=$HOME/videoitk/backups
 BACKUP_KEEP_DAYS=7
+# Диск на сторінці «Статистика»: ліміт тарифу (безкоштовний = 1 ГБ) і папка, яку він рахує
+STORAGE_LIMIT_MB=1024
+STORAGE_ROOT=$HOME
 FRONTEND_DIST=$APP/frontend/dist
 PUBLIC_BASE_URL=https://$DOMAIN
 CORS_ORIGINS=https://$DOMAIN

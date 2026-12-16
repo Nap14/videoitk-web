@@ -53,19 +53,30 @@ export const ThumbnailsPage: React.FC = () => {
   };
 
   const handleToggleShare = async (thumb: ThumbnailItem) => {
-    const res = await apiFetch<{ thumbnail: ThumbnailItem }>(
-      `/api/thumbnails/${thumb.id}/share`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ is_shared: !thumb.is_shared }),
-      }
-    );
-    setItems((prev) => prev.map((t) => (t.id === thumb.id ? res.thumbnail : t)));
+    setFeedback('');
+    try {
+      const res = await apiFetch<{ thumbnail: ThumbnailItem }>(
+        `/api/thumbnails/${thumb.id}/share`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ is_shared: !thumb.is_shared }),
+        }
+      );
+      setItems((prev) => prev.map((t) => (t.id === thumb.id ? res.thumbnail : t)));
+    } catch (err) {
+      // e.g. other teachers use it
+      setFeedback(err instanceof Error ? err.message : 'Не вдалося змінити доступ до обкладинки');
+    }
   };
 
   const handleDelete = async (id: number) => {
-    await apiFetch(`/api/thumbnails/${id}`, { method: 'DELETE' });
-    setItems((prev) => prev.filter((t) => t.id !== id));
+    setFeedback('');
+    try {
+      await apiFetch(`/api/thumbnails/${id}`, { method: 'DELETE' });
+      setItems((prev) => prev.filter((t) => t.id !== id));
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Не вдалося видалити обкладинку');
+    }
   };
 
   const myThumbnails = items.filter((t) => t.is_owner);
@@ -150,7 +161,7 @@ export const ThumbnailsPage: React.FC = () => {
         </div>
 
         {feedback && (
-          <div className="mt-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-2 text-xs text-indigo-200">
+          <div role="status" className="mt-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-2 text-xs text-indigo-200">
             {feedback}
           </div>
         )}

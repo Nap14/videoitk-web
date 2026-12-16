@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
-import { BarChart3, School, ShieldCheck, ToggleRight, UserPlus } from 'lucide-react';
+import { BarChart3, Image as ImageIcon, School, ShieldCheck, ToggleRight, UserPlus } from 'lucide-react';
+import { CoversCard } from '../components/CoversCard';
 import { FeatureAccessCard } from '../components/FeatureAccessCard';
 import { InvitesCard } from '../components/InvitesCard';
 import { SchoolSettingsCard } from '../components/SchoolSettingsCard';
 import type { CalendarStatus, LmsHealth, UserProfile } from '../lib/types';
 import { StatsPage } from './StatsPage';
 
-type Section = 'access' | 'stats' | 'invites' | 'school';
+type Section = 'access' | 'stats' | 'invites' | 'covers' | 'school';
 
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode; superadminOnly?: boolean }[] = [
   { id: 'access', label: 'Доступи', icon: <ToggleRight className="h-4 w-4" />, superadminOnly: true },
   { id: 'stats', label: 'Статистика', icon: <BarChart3 className="h-4 w-4" />, superadminOnly: true },
   { id: 'invites', label: 'Запрошення', icon: <UserPlus className="h-4 w-4" /> },
+  { id: 'covers', label: 'Обкладинки', icon: <ImageIcon className="h-4 w-4" /> },
   { id: 'school', label: 'Школа', icon: <School className="h-4 w-4" /> },
 ];
 
@@ -22,7 +24,7 @@ interface Props {
   onLmsHealthUpdated: (health: LmsHealth, newSchoolId?: string) => void;
 }
 
-/** «Керування»: invites and school settings for every admin; features per account and usage for the superadmin. */
+/** «Керування»: invites, covers and school settings for every admin; features per account and usage for the superadmin. */
 export const AdminPage: React.FC<Props> = ({ user, onUserUpdated, onCalendarUpdated, onLmsHealthUpdated }) => {
   const sections = SECTIONS.filter((s) => user.is_superadmin || !s.superadminOnly);
   const [section, setSection] = useState<Section>(sections[0].id);
@@ -60,6 +62,7 @@ export const AdminPage: React.FC<Props> = ({ user, onUserUpdated, onCalendarUpda
           <InvitesCard isSuperadmin={user.is_superadmin} />
         </div>
       )}
+      {section === 'covers' && <CoversCard />}
       {section === 'school' && (
         <div className="max-w-3xl">
           <SchoolSettingsCard
