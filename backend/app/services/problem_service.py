@@ -1,6 +1,7 @@
 """Uploads that went wrong and still need somebody's attention, read from the upload records (nothing extra is stored).
 
-A problem leaves the list by itself: when the LMS sync succeeds, or when the same file gets uploaded after all.
+A problem leaves the list by itself when the LMS sync succeeds or the same file gets uploaded after all. The rest
+(e.g. a cover added by hand in YouTube Studio) the superadmin marks as solved.
 """
 from __future__ import annotations
 
@@ -69,8 +70,10 @@ def list_problems(db: Session) -> List[Dict[str, Any]]:
         if problem["kind"] == "youtube":
             if any(k in uploaded or k in listed for k in keys):
                 continue
-            listed.update(keys)
+            listed.update(keys)  # a solved try also hides the older ones
         elif problem["kind"] == "lms" and any(k in synced for k in keys):
+            continue
+        if r.resolved_problem == problem["details"]:
             continue
         guide = find_guide(guides, problem["details"])
         out.append(
@@ -87,3 +90,19 @@ def list_problems(db: Session) -> List[Dict[str, Any]]:
             }
         )
     return out
+
+
+def set_resolved(db: Session, record_id: int, resolved: bool) -> bool:
+    """False if there is no such record or nothing is wrong with it."""
+    rec = db.get(UploadRecord, record_id)
+    problem = _problem(rec, datetime.now(timezone.utc)) if rec else None
+    if problem is None:
+        return False
+    db.query(UploadRecord).filter(UploadRecord.id == record_id).update(
+        {
+            "resolved_problem": problem["details"] if resolved else None,
+            "updated_at": UploadRecord.updated_at,  # keep: it says when the upload itself last changed
+        }
+    )
+    db.commit()
+    return True

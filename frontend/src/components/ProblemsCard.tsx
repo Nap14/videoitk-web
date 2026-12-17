@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ExternalLink, RefreshCw } from 'lucide-react';
 
 import { ErrorGuidesCard } from './ErrorGuidesCard';
+import { apiFetch } from '../lib/api';
 import type { ErrorGuide } from '../lib/types';
 
 type Kind = 'youtube' | 'lms' | 'channel';
@@ -40,12 +41,30 @@ interface Props {
 export const ProblemsCard: React.FC<Props> = ({ data, error, onReload }) => {
   const [loading, setLoading] = useState(false);
   /** An error without a guide, to write one for it */
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState('');
+  /** Just marked as solved: can be taken back */
+  const [solved, setSolved] = useState<Problem | null>(null);
   const [newFor, setNewFor] = useState<{ text: string } | null>(null);
 
   const reload = async () => {
     setLoading(true);
     await onReload();
     setLoading(false);
+  };
+
+  const setResolved = async (p: Problem, resolved: boolean) => {
+    setBusyId(p.id);
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/problems/${p.id}/resolved`, { method: 'PUT', body: JSON.stringify({ resolved }) });
+      setSolved(resolved ? p : null);
+      await onReload();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Не вдалося зберегти');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -57,7 +76,7 @@ export const ProblemsCard: React.FC<Props> = ({ data, error, onReload }) => {
             <div>
               <h2 id="problems-title" className="font-bold text-white">Помилки завантажень</h2>
               <p className="text-xs text-slate-400">
-                Усі викладачі, останні {data?.days ?? 14} днів. Коли проблему виправлено, вона зникає зі списку сама.
+                Усі викладачі, останні {data?.days ?? 14} днів. Виправлені помилки LMS і завантаження зникають самі, решту позначте «Вирішено».
               </p>
             </div>
           </div>
@@ -72,6 +91,20 @@ export const ProblemsCard: React.FC<Props> = ({ data, error, onReload }) => {
         </div>
 
         {error && <div role="alert" className="mt-3 text-sm text-rose-200">{error}</div>}
+        {actionError && <div role="alert" className="mt-3 text-sm text-rose-200">{actionError}</div>}
+        {solved && (
+          <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-emerald-300">
+            Прибрано зі списку: {solved.teacher}, {solved.course}
+            <button
+              type="button"
+              disabled={busyId !== null}
+              onClick={() => void setResolved(solved, false)}
+              className="text-xs font-semibold text-indigo-300 hover:underline disabled:opacity-50"
+            >
+              Повернути
+            </button>
+          </div>
+        )}
         {!data && !error && <div className="mt-3 text-sm text-slate-400">Завантажую…</div>}
         {data?.problems.length === 0 && (
           <div className="mt-4 flex items-center gap-2 text-sm text-emerald-300">
@@ -91,6 +124,14 @@ export const ProblemsCard: React.FC<Props> = ({ data, error, onReload }) => {
                   <span className="text-xs tabular-nums text-slate-400">
                     {new Date(p.happened_at).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' })}
                   </span>
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => void setResolved(p, true)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                  >
+                    <Check className="h-3 w-3" /> Вирішено
+                  </button>
                 </div>
                 <div className="text-sm text-slate-300">
                   {p.course}, урок {p.lesson_date}

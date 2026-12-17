@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 /** Stands in for /api/admin/problems: a real failed upload needs YouTube and SendPulse, which tests don't reach. */
 export class ProblemsMock {
   private problems: object[] = [];
+  private resolved = false;
   private installed = false;
 
   constructor(private readonly page: Page) {}
@@ -18,8 +19,12 @@ export class ProblemsMock {
     if (this.installed) return;
     this.installed = true;
     await this.page.route('**/api/admin/problems', (route) =>
-      route.fulfill({ json: { days: 14, problems: this.problems } })
+      route.fulfill({ json: { days: 14, problems: this.resolved ? [] : this.problems } })
     );
+    await this.page.route('**/api/admin/problems/*/resolved', async (route) => {
+      this.resolved = route.request().postDataJSON().resolved;
+      await route.fulfill({ json: { id: 1, resolved: this.resolved } });
+    });
   }
 
   clear(): void {
