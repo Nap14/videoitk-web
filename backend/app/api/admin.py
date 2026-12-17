@@ -42,7 +42,7 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
-@router.get("/stats")
+@router.get("/stats", summary="Usage statistics")
 def usage_stats(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=ACTIVE_DAYS)
@@ -126,7 +126,11 @@ def usage_stats(_: User = Depends(require_superadmin), db: Session = Depends(get
     }
 
 
-@router.get("/storage")
+@router.get(
+    "/storage",
+    summary="Disk usage",
+    description="Counted at most once an hour; `refresh=true` counts again.",
+)
 def storage(
     refresh: bool = False, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
@@ -143,7 +147,14 @@ def storage(
     }
 
 
-@router.get("/problems")
+@router.get(
+    "/problems",
+    summary="Upload errors of the last 14 days",
+    description=(
+        "YouTube, LMS and cover or playlist errors of every teacher. YouTube and LMS errors disappear once "
+        "a new try succeeds; cover and playlist ones only when marked as solved."
+    ),
+)
 def problems(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {"days": PROBLEM_DAYS, "problems": list_problems(db)}
 
@@ -152,7 +163,13 @@ class ResolveRequest(BaseModel):
     resolved: bool
 
 
-@router.put("/problems/{record_id}/resolved")
+@router.put(
+    "/problems/{record_id}/resolved",
+    summary="Mark an error as solved",
+    description=(
+        "`resolved=false` puts it back on the list. A different error of the same record is shown again."
+    ),
+)
 def resolve_problem(
     record_id: int, req: ResolveRequest, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
@@ -174,7 +191,7 @@ def _account(u: User) -> Dict[str, Any]:
     }
 
 
-@router.get("/features")
+@router.get("/features", summary="Optional features and who has them")
 def list_features(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     users = db.query(User).options(selectinload(User.features)).order_by(User.created_at, User.id).all()
     return {
@@ -190,7 +207,14 @@ class FeatureToggle(BaseModel):
     enabled: bool
 
 
-@router.put("/users/{user_id}/features/{key}")
+@router.put(
+    "/users/{user_id}/features/{key}",
+    summary="Turn a feature on or off for an account",
+    description=(
+        "Keys: `calendar`, `gradebook`, `gradebook_autofill`. Turning one off only hides it: connections "
+        "and bindings stay."
+    ),
+)
 def set_feature(
     user_id: int,
     key: str,

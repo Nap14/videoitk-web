@@ -110,12 +110,16 @@ def _google_error(exc: Exception) -> HTTPException:
 
 # --- Status & OAuth --------------------------------------------------------------------------
 
-@router.get("/status")
+@router.get("/status", summary="Is the gradebook connected")
 def gradebook_status(request: Request, user: User = Depends(get_current_user)) -> Dict[str, Any]:
     return inspect_gradebook_status(user, redirect_uri_hint=_redirect_uri(request))
 
 
-@router.get("/oauth/start")
+@router.get(
+    "/oauth/start",
+    summary="Start connecting Google Sheets",
+    description="Returns `auth_url`: open it in a browser within 10 minutes.",
+)
 def start_gradebook_oauth(
     request: Request,
     frontend_return_url: str = Query(default="/settings"),
@@ -135,7 +139,11 @@ def start_gradebook_oauth(
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
-@router.get("/oauth/callback")
+@router.get(
+    "/oauth/callback",
+    summary="Return from Google (Sheets)",
+    description="Called by Google, not by a person. Protected by a signed `state`.",
+)
 def gradebook_oauth_callback(
     request: Request,
     state: str = Query(...),
@@ -178,7 +186,7 @@ def gradebook_oauth_callback(
     return RedirectResponse(url=f"{ret}{sep}gradebook=connected")
 
 
-@router.delete("/disconnect")
+@router.delete("/disconnect", summary="Disconnect Google Sheets")
 def disconnect_gradebook(
     request: Request,
     user: User = Depends(require_gradebook_feature),
@@ -217,7 +225,11 @@ def _tabs_payload(db: Session, user: User, meta: Dict[str, Any]) -> Dict[str, An
     }
 
 
-@router.put("/spreadsheet")
+@router.put(
+    "/spreadsheet",
+    summary="Choose the gradebook spreadsheet",
+    description="Takes a link or an ID. Obvious tabs are bound to courses automatically.",
+)
 def set_spreadsheet(
     req: SpreadsheetRequest,
     request: Request,
@@ -245,7 +257,11 @@ def set_spreadsheet(
     }
 
 
-@router.get("/tabs")
+@router.get(
+    "/tabs",
+    summary="Tabs of the spreadsheet",
+    description="`refresh=true` reads them from Google again.",
+)
 def list_tabs(
     refresh: bool = False,
     user: User = Depends(require_gradebook_feature),
@@ -265,7 +281,11 @@ class CourseTabRequest(BaseModel):
     sheet_tab: str = Field(default="", max_length=255)
 
 
-@router.put("/course-tab")
+@router.put(
+    "/course-tab",
+    summary="Bind a tab to a course",
+    description="An empty `sheet_tab` removes the binding.",
+)
 def set_course_tab(
     req: CourseTabRequest,
     user: User = Depends(require_gradebook_feature),
@@ -305,7 +325,11 @@ def _focus_index(tab: ParsedTab, target: Optional[date]) -> int:
     return min(dated, key=lambda x: x[1])[0]
 
 
-@router.get("/lesson-view")
+@router.get(
+    "/lesson-view",
+    summary="A course's gradebook for a date",
+    description="Without `target_date`: today's lesson, or the latest one before it.",
+)
 def lesson_view(
     course_name: str = Query(..., min_length=1, max_length=255),
     target_date: Optional[date] = None,
@@ -417,7 +441,11 @@ def _to_cell_update(c: CellUpdateIn) -> CellUpdate:
     return cu
 
 
-@router.post("/tabs/update")
+@router.post(
+    "/tabs/update",
+    summary="Write grades, attendance and topics",
+    description="Writes straight to Google Sheets. Only the fields sent are changed; `null` clears a grade.",
+)
 def update_tab(
     req: TabsUpdateRequest,
     user: User = Depends(require_gradebook_feature),
@@ -455,7 +483,11 @@ class AutofillPreviewRequest(BaseModel):
     pending_edits: List[CellUpdateIn] = Field(default_factory=list, max_length=2000)  # entered, not saved yet
 
 
-@router.post("/autofill-preview")
+@router.post(
+    "/autofill-preview",
+    summary="Suggest grades for several lessons",
+    description="Writes nothing, only returns suggestions.",
+)
 def autofill_preview(
     req: AutofillPreviewRequest,
     user: User = Depends(require_gradebook_autofill),
@@ -506,7 +538,7 @@ def autofill_preview(
 
 # --- Reminders & ignored dates ---------------------------------------------------------------
 
-@router.get("/reminders")
+@router.get("/reminders", summary="Lessons not filled in yet")
 def reminders(
     refresh: bool = False,
     user: User = Depends(get_current_user),
@@ -522,7 +554,7 @@ class IgnoreDateRequest(BaseModel):
     lesson_key: str = Field(..., min_length=1, max_length=32)  # ISO date, or the sheet label if unresolved
 
 
-@router.post("/ignore-date")
+@router.post("/ignore-date", summary="Mark that there was no lesson")
 def ignore_date(
     req: IgnoreDateRequest,
     user: User = Depends(require_gradebook_feature),
@@ -546,7 +578,7 @@ def ignore_date(
     return {"ignored_dates": sorted(ignored_lessons(db, user, req.sheet_tab))}
 
 
-@router.delete("/ignore-date")
+@router.delete("/ignore-date", summary="Remove the 'no lesson' mark")
 def unignore_date(
     sheet_tab: str = Query(..., min_length=1, max_length=255),
     lesson_key: str = Query(..., min_length=1, max_length=32),

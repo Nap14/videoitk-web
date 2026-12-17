@@ -143,7 +143,11 @@ def _share_gradebook_tab(db: Session, user: User, slot: ScheduleSlot, payload: S
     ).update({ScheduleSlot.gradebook_sheet_tab: slot.gradebook_sheet_tab}, synchronize_session=False)
 
 
-@router.get("")
+@router.get(
+    "",
+    summary="My schedule",
+    description="Lessons are stored in school time; `tz` is the time zone to show them in.",
+)
 def list_schedule(
     tz: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
@@ -187,7 +191,11 @@ def list_schedule(
     }
 
 
-@router.post("")
+@router.post(
+    "",
+    summary="Add a lesson",
+    description="If the time is taken, the answer is 409; `overwrite=true` replaces the existing lesson.",
+)
 def create_slot(
     payload: SlotPayload,
     user: User = Depends(get_current_user),
@@ -235,7 +243,7 @@ def _remember_name_hint(db: Session, user: User, payload: SlotPayload, thumb_id:
     )
 
 
-@router.put("/{slot_id}")
+@router.put("/{slot_id}", summary="Change a lesson")
 def update_slot(
     slot_id: int,
     payload: SlotPayload,
@@ -263,7 +271,7 @@ def update_slot(
     return {"slot": serialize_slot(slot, _tz_key(payload.input_timezone or user.timezone, settings.SCHOOL_TIMEZONE))}
 
 
-@router.delete("/{slot_id}")
+@router.delete("/{slot_id}", summary="Delete a lesson")
 def delete_slot(
     slot_id: int,
     user: User = Depends(get_current_user),
@@ -277,7 +285,11 @@ def delete_slot(
     return {"deleted": True}
 
 
-@router.post("/import")
+@router.post(
+    "/import",
+    summary="Import a schedule from JSON",
+    description="`replace=true` clears the current schedule first. Up to 1 MB.",
+)
 def import_schedule_endpoint(
     file: UploadFile = File(...),
     replace: bool = Query(default=False),
@@ -300,7 +312,7 @@ def import_schedule_endpoint(
     return {"imported": imported_count}
 
 
-@router.get("/export")
+@router.get("/export", summary="Export the schedule to JSON")
 def export_schedule_endpoint(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

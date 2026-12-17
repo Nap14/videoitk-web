@@ -22,6 +22,7 @@ from app.api import (
     uploads,
     youtube,
 )
+from app.api.api_docs import API_DESCRIPTION, API_TAGS, describe_access, docs_router
 from app.core.config import settings
 from app.core.database import run_migrations
 
@@ -37,7 +38,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="VideoITK Web API",
     version="1.1.0",
-    description="Teacher-centric Zoom -> YouTube -> SendPulse LMS automation platform",
+    description=API_DESCRIPTION,
+    openapi_tags=API_TAGS,
+    # served by docs_router, behind a login and password
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 
@@ -61,20 +67,26 @@ async def security_headers(request: Request, call_next):  # type: ignore[no-unty
     return response
 
 
-app.include_router(auth.router)
-app.include_router(admin.router)
-app.include_router(admin_covers.router)
-app.include_router(error_guides.router)
-app.include_router(lms.router)
-app.include_router(thumbnails.router)
-app.include_router(schedule.router)
-app.include_router(youtube.router)
-app.include_router(calendar.router)
-app.include_router(gradebook.router)
-app.include_router(uploads.router)
+for module in (
+    auth,
+    admin,
+    admin_covers,
+    error_guides,
+    lms,
+    thumbnails,
+    schedule,
+    youtube,
+    calendar,
+    gradebook,
+    uploads,
+):
+    describe_access(module.router)
+    app.include_router(module.router)
+
+app.include_router(docs_router)
 
 
-@app.get("/api/health")
+@app.get("/api/health", tags=["system"], summary="Health check", description="**Access:** no sign-in")
 def health() -> dict:
     return {"status": "ok", "service": "videoitk-web"}
 

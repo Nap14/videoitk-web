@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.entities import User
 
-bearer_scheme = HTTPBearer(auto_error=False)
+bearer_scheme = HTTPBearer(auto_error=False, description="`access_token` from the response of POST /api/auth/login")
 
 
 def hash_password(password: str) -> str:
