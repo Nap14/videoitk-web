@@ -29,6 +29,11 @@ export class YoutubeMock {
     this.releaseFn();
   }
 
+  /** YouTube refuses every new upload with this error. */
+  async failInit(detail: string): Promise<void> {
+    await this.page.route('**/api/uploads/init', (route) => route.fulfill({ status: 502, json: { detail } }));
+  }
+
   async install(): Promise<void> {
     await this.page.route('**/api/uploads/init', async (route) => {
       this.calls.init += 1;

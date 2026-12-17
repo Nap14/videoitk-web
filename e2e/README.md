@@ -53,12 +53,14 @@ e2e/
       table.component.ts      будь-яка таблиця: rowWith(text)
       upload-row.component.ts рядок відео на «Завантаженні»
       invites-card.component.ts  картка «Запрошення» в «Керуванні»
+      guides-card.component.ts   картка «Інструкції для викладачів»
       preview-banner.component.ts банер режиму перегляду
   fixtures/
     index.ts              `test` і `expect` для всіх спеків
     factories.ts          унікальні дані (email і ім'я викладача)
     zoom-folder.ts        тимчасова папка ZOOM з відео-файлами
     youtube-mock.ts       імітація YouTube
+    problems-mock.ts      імітація списку помилок завантажень
     images.ts             зображення для завантаження (pngFile)
     preview.ts            посилання на режим перегляду
   tests/                  спеки за розділами застосунку

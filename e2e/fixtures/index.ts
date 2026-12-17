@@ -4,6 +4,7 @@ import { SEED_SUPERADMIN } from '../config/env';
 import { App } from '../pages/app';
 import { newTeacher } from './factories';
 import { ApiTraffic } from './preview';
+import { ProblemsMock } from './problems-mock';
 import { YoutubeMock } from './youtube-mock';
 import { ZoomFolders } from './zoom-folder';
 
@@ -29,6 +30,8 @@ interface Fixtures {
   asSuperadmin: App;
   zoomFolders: ZoomFolders;
   youtube: YoutubeMock;
+  /** What «Керування» → «Помилки» gets from the server. */
+  uploadProblems: ProblemsMock;
   /** A fresh preview link for this test (revoked afterwards). */
   previewLink: { id: number; token: string };
   /** The app opened through `previewLink`: the demo, no sign-in, on «Завантаження». */
@@ -89,6 +92,8 @@ export const test = base.extend<Fixtures>({
     await use(folders);
     folders.cleanup();
   },
+
+  uploadProblems: async ({ page }, use) => use(new ProblemsMock(page)),
 
   youtube: async ({ page }, use) => {
     const mock = new YoutubeMock(page);

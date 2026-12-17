@@ -148,19 +148,6 @@ def init_upload_endpoint(
     youtube_title = f"{req.course_name}/{date_for_title}{req.part_suffix}"
     origin = request.headers.get("origin")
 
-    try:
-        upload_url = init_resumable_upload(
-            creds=creds,
-            title=youtube_title,
-            description=f"Lesson: {req.course_name}",
-            file_size_bytes=req.file_size_bytes,
-            mime_type=req.mime_type,
-            origin=origin,
-        )
-    except Exception as exc:
-        logger.warning("YouTube upload session failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
     rec = UploadRecord(
         user_id=user.id,
         folder_name=req.folder_name,
@@ -173,10 +160,28 @@ def init_upload_endpoint(
         thumbnail_id=usable_thumbnail_id(db, user, req.thumbnail_id),
         youtube_status="uploading",
         lms_status="pending",
-        resumable_upload_url=upload_url,
         file_size_bytes=req.file_size_bytes,
         file_fingerprint=file_fingerprint(req.file_size_bytes, req.file_mtime_ms),
     )
+    try:
+        upload_url = init_resumable_upload(
+            creds=creds,
+            title=youtube_title,
+            description=f"Lesson: {req.course_name}",
+            file_size_bytes=req.file_size_bytes,
+            mime_type=req.mime_type,
+            origin=origin,
+        )
+    except Exception as exc:
+        logger.warning("YouTube upload session failed: %s", exc)
+        # kept in the history, so that a refusal (e.g. the daily limit) is also seen by the superadmin
+        rec.youtube_status = "failed"
+        rec.youtube_details = str(exc)
+        db.add(rec)
+        db.commit()
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    rec.resumable_upload_url = upload_url
     db.add(rec)
     db.commit()
     db.refresh(rec)

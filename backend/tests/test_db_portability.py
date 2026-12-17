@@ -57,13 +57,18 @@ def test_copy_from_sqlite_replace(tmp_path) -> None:
                 "lms_last_error, google_calendar_sync_enabled, google_calendar_id, created_at) VALUES "
                 "(7, 'only@itk.ua', 'Only', 'h', 'teacher', 'Europe/Kyiv', '', '', 0, 'primary', '2026-12-01 10:00:00')"
             )
-        assert run().returncode == 0  # empty target
+            c.execute("UPDATE error_guides SET title = 'Edited' WHERE id = 1")
+            guides = c.execute("SELECT COUNT(*) FROM error_guides").fetchone()[0]
+        first = run()  # empty target (only the starting guides)
+        assert first.returncode == 0, first.stderr
         second = run()
         assert second.returncode != 0 and "--replace" in second.stderr
         assert run("--replace").returncode == 0
         eng = create_engine(url)
         with eng.connect() as c:
             assert c.execute(text("SELECT email FROM users")).scalars().all() == ["only@itk.ua"]
+            assert c.execute(text("SELECT title FROM error_guides WHERE id = 1")).scalar() == "Edited"
+            assert c.execute(text("SELECT COUNT(*) FROM error_guides")).scalar() == guides
             assert c.execute(text("SELECT nextval(pg_get_serial_sequence('users','id'))")).scalar() == 8
         eng.dispose()
     finally:

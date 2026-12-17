@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   FolderOpen,
   HelpCircle,
-  Info,
   Pencil,
   Play,
   RefreshCw,
@@ -17,6 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { ErrorHelp } from '../components/ErrorHelp';
 import { LessonModal } from '../components/LessonModal';
 import { DAYS } from '../lib/lessonSlots';
 import { apiFetch, getStoredToken } from '../lib/api';
@@ -42,7 +42,7 @@ import type {
   ThumbnailItem,
   UploadRecordItem,
 } from '../lib/types';
-import { uploadVideoResumable } from '../lib/youtubeUploader';
+import { assertFileReadable, uploadVideoResumable } from '../lib/youtubeUploader';
 
 interface UploadPageProps {
   activeTimezone: string;
@@ -190,7 +190,6 @@ export const UploadPage: React.FC<UploadPageProps> = ({
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvRows, setCsvRows] = useState<CsvPreviewRow[]>([]);
   const [savedFolderNeedsPerm, setSavedFolderNeedsPerm] = useState<string | null>(null);
-  const [openTooltipFolder, setOpenTooltipFolder] = useState<string | null>(null);
   const [lmsCourses, setLmsCourses] = useState<LmsCourseOption[]>([]);
   const [addingLesson, setAddingLesson] = useState<MissingLesson | null>(null);
   const [hiddenMissingKeys, setHiddenMissingKeys] = useState<string[]>([]);
@@ -584,6 +583,7 @@ export const UploadPage: React.FC<UploadPageProps> = ({
     let startedRecordId: number | null = null;
     let videoUploaded = false;
     try {
+      await assertFileReadable(localObj.mp4File);
       updateRowField(idx, 'liveStatus', 'Ініціалізація сесії YouTube...');
       updateRowField(idx, 'uploadError', undefined);
       appendLog(`Підготовка до заливки: ${row.course_name}${row.part_suffix} (${row.lesson_date_str})`);
@@ -1435,31 +1435,10 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                                       </a>
                                       {gradebookButton(row)}
 
-                                      <div className="relative inline-flex items-center gap-1">
-                                        <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
-                                          <XCircle className="h-4 w-4 text-rose-400" />
-                                          LMS
-                                        </span>
-                                        <button
-                                          type="button"
-                                          title={lmsInfoText}
-                                          onClick={() =>
-                                            setOpenTooltipFolder(
-                                              openTooltipFolder === row.folder_name
-                                                ? null
-                                                : row.folder_name
-                                            )
-                                          }
-                                          className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-                                        >
-                                          <Info className="h-3.5 w-3.5" />
-                                        </button>
-                                        {openTooltipFolder === row.folder_name && (
-                                          <div className="absolute left-0 top-6 z-30 w-64 rounded-xl border border-rose-500/40 bg-slate-950 p-2.5 text-[11px] text-rose-200 shadow-xl">
-                                            {lmsInfoText}
-                                          </div>
-                                        )}
-                                      </div>
+                                      <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
+                                        <XCircle className="h-4 w-4 text-rose-400" />
+                                        LMS
+                                      </span>
                                     </div>
                                   )
                                 ) : !row.mp4_filename ? (
@@ -1528,7 +1507,10 @@ export const UploadPage: React.FC<UploadPageProps> = ({
                             )}
 
                             {row.uploadError && (
-                              <div className="text-[11px] text-rose-400">{row.uploadError}</div>
+                              <ErrorHelp key={row.uploadError} details={row.uploadError} />
+                            )}
+                            {!row.uploadError && !row.liveStatus && row.already_youtube_url && !lmsOk && (
+                              <ErrorHelp key={lmsInfoText} details={lmsInfoText} />
                             )}
                           </div>
                         );

@@ -398,3 +398,12 @@ export interface GradebookTarget {
   course_name: string;
   target_date?: string;
 }
+
+/** What to do about an error (edited in «Керування» → «Помилки»). */
+export interface ErrorGuide {
+  id: number;
+  title: string;
+  /** The guide fits an error whose text contains any of these */
+  phrases: string[];
+  steps: string[];
+}

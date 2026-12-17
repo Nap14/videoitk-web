@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { ErrorHelp } from '../components/ErrorHelp';
 import { apiFetch, getStoredToken } from '../lib/api';
 import { lmsStatusBadgeClass, lmsStatusLabel, youtubeStatusLabel } from '../lib/statusLabels';
 import type { LmsHealth, UploadRecordItem } from '../lib/types';
@@ -232,9 +233,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
                           {youtubeStatusLabel(r.youtube_status)}
                         </span>
                       )}
-                      {r.youtube_details && (
-                        <div className="text-[11px] text-slate-400">{r.youtube_details}</div>
-                      )}
+                      {r.youtube_details &&
+                        (r.youtube_status === 'failed' || r.youtube_details.includes('помилка ') ? (
+                          <ErrorHelp details={r.youtube_details} />
+                        ) : (
+                          <div className="text-[11px] text-slate-400">{r.youtube_details}</div>
+                        ))}
                     </td>
 
                     <td className="px-4 py-3">
@@ -250,9 +254,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
                           Урок: {r.lms_lesson_name}
                         </div>
                       )}
-                      {r.lms_details && (
-                        <div className="text-[11px] text-slate-400">{r.lms_details}</div>
-                      )}
+                      {r.lms_details &&
+                        (['failed', 'auth_error'].includes(r.lms_status) ? (
+                          <ErrorHelp key={r.lms_details} details={r.lms_details} />
+                        ) : (
+                          <div className="text-[11px] text-slate-400">{r.lms_details}</div>
+                        ))}
                     </td>
 
                     <td className="px-4 py-3 text-right">

@@ -7,6 +7,10 @@ export class AdminController extends BaseController {
     return this.send('GET', '/api/admin/stats');
   }
 
+  problems(): Promise<APIResponse> {
+    return this.send('GET', '/api/admin/problems');
+  }
+
   storage(): Promise<APIResponse> {
     return this.send('GET', '/api/admin/storage');
   }
