@@ -21,7 +21,14 @@ class FindRequest(BaseModel):
     text: str = Field(..., max_length=2000)
 
 
-@router.post("/api/error-guides/find")
+@router.post(
+    "/api/error-guides/find",
+    summary="Find a guide by the error's text",
+    description=(
+        "If several fit, the one with the longest matching phrase wins. `contact`: who to ask when there is "
+        "no guide."
+    ),
+)
 def find(req: FindRequest, _: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Dict[str, Any]:
     guide = find_guide(all_guides(db), req.text)
     contact = db.query(User.name).filter(User.role == "superadmin").order_by(User.id).first()
@@ -64,12 +71,18 @@ def _get(db: Session, guide_id: int) -> ErrorGuide:
     return guide
 
 
-@router.get("/api/admin/error-guides")
+@router.get("/api/admin/error-guides", summary="All guides")
 def list_guides(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {"guides": [serialize_guide(g) for g in all_guides(db)]}
 
 
-@router.post("/api/admin/error-guides")
+@router.post(
+    "/api/admin/error-guides",
+    summary="Add a guide",
+    description=(
+        "`phrases`: parts of the error's text, from 5 characters; `steps`: what to do, one step per item."
+    ),
+)
 def create_guide(
     req: GuideInput, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
@@ -79,7 +92,7 @@ def create_guide(
     return {"guide": serialize_guide(guide)}
 
 
-@router.put("/api/admin/error-guides/{guide_id}")
+@router.put("/api/admin/error-guides/{guide_id}", summary="Change a guide")
 def update_guide(
     guide_id: int, req: GuideInput, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
@@ -90,7 +103,7 @@ def update_guide(
     return {"guide": serialize_guide(guide)}
 
 
-@router.delete("/api/admin/error-guides/{guide_id}")
+@router.delete("/api/admin/error-guides/{guide_id}", summary="Delete a guide")
 def delete_guide(
     guide_id: int, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:

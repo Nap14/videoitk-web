@@ -72,7 +72,7 @@ def _require_not_used_by_others(db: Session, thumb: Thumbnail, action: str) -> N
         )
 
 
-@router.get("")
+@router.get("", summary="My covers and the shared ones")
 def list_thumbnails(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -86,7 +86,11 @@ def list_thumbnails(
     return {"thumbnails": [serialize_thumbnail(t, user.id) for t in items]}
 
 
-@router.post("")
+@router.post(
+    "",
+    summary="Upload covers",
+    description="Up to 20 MB each, compressed to YouTube's limit. Files that failed are listed in `errors`.",
+)
 def upload_thumbnails(
     files: List[UploadFile] = File(...),
     is_shared: bool = Query(default=False),
@@ -118,7 +122,11 @@ def upload_thumbnails(
     return {"uploaded": saved, "errors": errors}
 
 
-@router.patch("/{thumb_id}/share")
+@router.patch(
+    "/{thumb_id}/share",
+    summary="Share a cover or make it private",
+    description="Someone else's cover can be changed only by an admin.",
+)
 def toggle_thumbnail_share(
     thumb_id: int,
     req: ShareThumbnailRequest,
@@ -138,7 +146,11 @@ def toggle_thumbnail_share(
     return {"thumbnail": serialize_thumbnail(thumb, user.id)}
 
 
-@router.get("/{thumb_id}/image")
+@router.get(
+    "/{thumb_id}/image",
+    summary="Cover image",
+    description="Opened by the signed `image_url` from the list of covers, without a token.",
+)
 def serve_thumbnail_image(
     thumb_id: int,
     sig: Optional[str] = Query(default=None),
@@ -164,7 +176,11 @@ def serve_thumbnail_image(
     )
 
 
-@router.delete("/{thumb_id}")
+@router.delete(
+    "/{thumb_id}",
+    summary="Delete my cover",
+    description="Not possible while other teachers use it.",
+)
 def delete_thumbnail(
     thumb_id: int,
     user: User = Depends(get_current_user),

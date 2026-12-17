@@ -109,6 +109,10 @@ class Settings:
         # Google OAuth redirect_uri instead of trusting the request's Host header.
         self.PUBLIC_BASE_URL: Optional[str] = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/") or None
 
+        # Login and password of the API docs (/docs). Without both the page does not exist.
+        self.SWAGGER_LOGIN: str = os.getenv("SWAGGER_LOGIN", "").strip()
+        self.SWAGGER_PASSWORD: str = os.getenv("SWAGGER_PASSWORD", "").strip()
+
         self.DEFAULT_TIMEZONE: str = os.getenv("DEFAULT_TIMEZONE", "Europe/Kyiv")
         # Timezone in which the school defines lessons ("по Україні"). Slots are stored as wall-clock
         # time in this zone so DST and teacher travel never shift them.

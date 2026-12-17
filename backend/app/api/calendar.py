@@ -139,7 +139,7 @@ def serialize_alias(a: CourseAlias) -> Dict[str, Any]:
     }
 
 
-@router.get("/status")
+@router.get("/status", summary="Is Google Calendar connected")
 def calendar_status(
     request: Request,
     user: User = Depends(get_current_user),
@@ -148,7 +148,7 @@ def calendar_status(
     return _status_payload(request, db, user)
 
 
-@router.put("/admin-email")
+@router.put("/admin-email", summary="Email of the school calendars' owner")
 def update_school_calendar_admin_email(
     req: UpdateSchoolCalendarAdminRequest,
     request: Request,
@@ -165,7 +165,11 @@ def update_school_calendar_admin_email(
     return _status_payload(request, db, user)
 
 
-@router.put("/gemini-key")
+@router.put(
+    "/gemini-key",
+    summary="Save the Gemini key",
+    description="Stored encrypted.",
+)
 def update_gemini_key(
     req: UpdateGeminiKeyRequest,
     request: Request,
@@ -176,7 +180,7 @@ def update_gemini_key(
     return _status_payload(request, db, user)
 
 
-@router.delete("/gemini-key")
+@router.delete("/gemini-key", summary="Delete the Gemini key")
 def remove_gemini_key(
     request: Request,
     user: User = Depends(require_calendar_admin),
@@ -186,7 +190,11 @@ def remove_gemini_key(
     return _status_payload(request, db, user)
 
 
-@router.get("/oauth/start")
+@router.get(
+    "/oauth/start",
+    summary="Start connecting the calendar",
+    description="Returns `auth_url`: open it in a browser within 10 minutes.",
+)
 def start_calendar_oauth(
     request: Request,
     frontend_return_url: str = Query(default="/settings"),
@@ -206,7 +214,11 @@ def start_calendar_oauth(
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
-@router.get("/oauth/callback")
+@router.get(
+    "/oauth/callback",
+    summary="Return from Google (calendar)",
+    description="Called by Google, not by a person. Protected by a signed `state`.",
+)
 def calendar_oauth_callback(
     request: Request,
     state: str = Query(...),
@@ -252,7 +264,7 @@ def calendar_oauth_callback(
     return RedirectResponse(url=f"{ret}{sep}calendar=connected")
 
 
-@router.delete("/disconnect")
+@router.delete("/disconnect", summary="Disconnect the calendar")
 def disconnect_calendar_endpoint(
     request: Request,
     user: User = Depends(require_calendar_feature),
@@ -262,7 +274,7 @@ def disconnect_calendar_endpoint(
     return _status_payload(request, db, user)
 
 
-@router.get("/calendars")
+@router.get("/calendars", summary="My calendars")
 def get_available_calendars(
     user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
@@ -282,7 +294,7 @@ def get_available_calendars(
     }
 
 
-@router.patch("/settings")
+@router.patch("/settings", summary="Sync settings")
 def update_calendar_settings(
     req: UpdateCalendarSettingsRequest,
     request: Request,
@@ -300,7 +312,11 @@ def update_calendar_settings(
     return _status_payload(request, db, user)
 
 
-@router.post("/sync-preview")
+@router.post(
+    "/sync-preview",
+    summary="Show changes from the calendar",
+    description="Saves nothing. `week_offset`: which week; `use_ai`: recognise events with Gemini.",
+)
 def calendar_sync_preview_endpoint(
     req: SyncPreviewRequest,
     user: User = Depends(require_calendar_feature),
@@ -315,7 +331,11 @@ def calendar_sync_preview_endpoint(
         raise HTTPException(status_code=502, detail=f"Помилка отримання подій із Google Calendar: {exc}") from exc
 
 
-@router.get("/pending")
+@router.get(
+    "/pending",
+    summary="How many changes wait this week",
+    description="The number on the schedule page's badge. Any failure gives 0.",
+)
 def calendar_pending_endpoint(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -335,7 +355,7 @@ def calendar_pending_endpoint(
     return {"pending": changed + len(preview.get("removed_slots", []))}
 
 
-@router.post("/sync-apply")
+@router.post("/sync-apply", summary="Apply the chosen changes to the schedule")
 def calendar_sync_apply_endpoint(
     req: SyncApplyRequest,
     user: User = Depends(require_calendar_feature),
@@ -351,7 +371,7 @@ def calendar_sync_apply_endpoint(
     return summary
 
 
-@router.get("/aliases")
+@router.get("/aliases", summary="Which event title means which course")
 def list_course_aliases(
     user: User = Depends(require_calendar_feature),
     db: Session = Depends(get_db),
@@ -365,7 +385,11 @@ def list_course_aliases(
     return {"aliases": [serialize_alias(a) for a in aliases]}
 
 
-@router.post("/aliases")
+@router.post(
+    "/aliases",
+    summary="Bind an event title to a course",
+    description="`is_ignored=true`: a personal event, skip it.",
+)
 def create_or_update_alias(
     req: AliasUpsertRequest,
     user: User = Depends(require_calendar_feature),
@@ -401,7 +425,7 @@ def create_or_update_alias(
     return {"alias": serialize_alias(alias)}
 
 
-@router.delete("/aliases/{alias_id}")
+@router.delete("/aliases/{alias_id}", summary="Delete a binding")
 def delete_course_alias(
     alias_id: int,
     user: User = Depends(require_calendar_feature),

@@ -82,7 +82,7 @@ def _read_json_upload(file: UploadFile, label: str) -> Dict[str, Any]:
     return parsed
 
 
-@router.get("/status")
+@router.get("/status", summary="Is YouTube connected")
 def youtube_status(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -90,7 +90,14 @@ def youtube_status(
     return inspect_youtube_status(db, user)
 
 
-@router.post("/token-file")
+@router.post(
+    "/token-file",
+    summary="Import an existing token.json",
+    description=(
+        "Stored encrypted in a file, not in the database. `shared=true` (the school's channel) is for "
+        "admins only."
+    ),
+)
 def upload_existing_token_file(
     file: UploadFile = File(...),
     shared: bool = Query(default=False),
@@ -125,7 +132,11 @@ def upload_existing_token_file(
     return inspect_youtube_status(db, user)
 
 
-@router.get("/oauth/start")
+@router.get(
+    "/oauth/start",
+    summary="Start connecting YouTube",
+    description="Returns `auth_url`: open it in a browser within 10 minutes.",
+)
 def start_youtube_oauth(
     request: Request,
     frontend_return_url: str = Query(default="/settings"),
@@ -147,7 +158,11 @@ def start_youtube_oauth(
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
-@router.get("/oauth/callback")
+@router.get(
+    "/oauth/callback",
+    summary="Return from Google (YouTube)",
+    description="Called by Google, not by a person. Protected by a signed `state`.",
+)
 def youtube_oauth_callback(
     request: Request,
     state: str = Query(...),
@@ -187,7 +202,7 @@ def youtube_oauth_callback(
     return RedirectResponse(url=f"{ret}{sep}youtube=connected")
 
 
-@router.post("/share-current")
+@router.post("/share-current", summary="Share my channel with the school")
 def share_current_youtube_to_school(
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
@@ -205,7 +220,7 @@ def share_current_youtube_to_school(
     return inspect_youtube_status(db, user)
 
 
-@router.delete("/disconnect")
+@router.delete("/disconnect", summary="Disconnect my YouTube")
 def disconnect_youtube(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

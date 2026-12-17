@@ -89,7 +89,14 @@ def serialize_user(db: Session, user: User) -> Dict[str, Any]:
     }
 
 
-@router.post("/register")
+@router.post(
+    "/register",
+    summary="Sign up with an invite",
+    description=(
+        "Needs the `invite_token` from an invite link. The role comes from the invite; the response already "
+        "holds a sign-in token."
+    ),
+)
 def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Registration is invite-only: an admin creates a link in «Керування»."""
     invite = find_usable_invite(db, req.invite_token)
@@ -145,7 +152,14 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, A
     return {"access_token": token, "user": serialize_user(db, user)}
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    summary="Sign in and get a token",
+    description=(
+        "Returns `access_token`: paste it into **Authorize**. After 5 failed attempts in 15 minutes the "
+        "answer is 429."
+    ),
+)
 def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)) -> Dict[str, Any]:
     norm_email = req.email.strip().lower()
     client_ip = request.client.host if request.client else "unknown"
@@ -170,12 +184,16 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)) ->
     return {"access_token": token, "user": serialize_user(db, user)}
 
 
-@router.get("/me")
+@router.get("/me", summary="My account")
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {"user": serialize_user(db, user)}
 
 
-@router.patch("/profile")
+@router.patch(
+    "/profile",
+    summary="Change the name, time zone or LMS token",
+    description="Only the fields sent are changed. The school's LMS ID can be changed only by an admin.",
+)
 def update_profile(
     req: UpdateProfileRequest,
     user: User = Depends(get_current_user),
@@ -208,7 +226,14 @@ def update_profile(
     return {"user": serialize_user(db, user)}
 
 
-@router.post("/change-password")
+@router.post(
+    "/change-password",
+    summary="Change my password",
+    description=(
+        "At least 8 characters, with a letter and a digit. A forgotten password is reset with the "
+        "`reset-password` CLI command."
+    ),
+)
 def change_password(
     req: ChangePasswordRequest,
     user: User = Depends(get_current_user),
@@ -226,7 +251,11 @@ def change_password(
 
 # --- Invites ------------------------------------------------------------------------------------
 
-@router.get("/invites/{token}")
+@router.get(
+    "/invites/{token}",
+    summary="Check an invite",
+    description="The sign-up page asks whether the link is still valid and takes the email from here.",
+)
 def check_invite(token: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Public: lets the registration page show whether a link is still valid (and prefill email)."""
     inv = find_usable_invite(db, token)
@@ -240,13 +269,21 @@ def check_invite(token: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     }
 
 
-@router.get("/invites")
+@router.get("/invites", summary="The latest 100 invites")
 def list_invites(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     items = db.query(Invite).order_by(Invite.id.desc()).limit(100).all()
     return {"invites": [serialize_invite(i) for i in items]}
 
 
-@router.post("/invites")
+@router.post(
+    "/invites",
+    summary="Create an invite",
+    description=(
+        "Roles: `teacher`, `admin` (superadmin only), `preview` (a demo without an account). `max_uses` "
+        "above 1 works only for teachers and without an email. `token` is returned once: the database keeps "
+        "only its hash."
+    ),
+)
 def create_invite_endpoint(
     req: CreateInviteRequest,
     user: User = Depends(require_admin),
@@ -270,7 +307,7 @@ def create_invite_endpoint(
     return {"invite": serialize_invite(inv), "token": raw}
 
 
-@router.delete("/invites/{invite_id}")
+@router.delete("/invites/{invite_id}", summary="Revoke an invite")
 def revoke_invite(invite_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     inv = db.query(Invite).filter(Invite.id == invite_id).first()
     if not inv:

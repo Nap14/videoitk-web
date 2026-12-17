@@ -45,6 +45,16 @@ The quickest way is the bundled script, which creates the virtualenv and install
 The app opens at http://localhost:5173 (API at http://localhost:8000).
 Without a `.env` file, the backend uses SQLite in `backend/data` and generates its secret keys on first start.
 
+There is no open sign-up, so create your own account first (it asks for a password):
+
+```bash
+cd backend
+.venv/bin/python -m app.cli create-user --email you@example.com --name "Your Name" --role superadmin
+```
+
+API docs (Swagger) are at http://localhost:8000/docs. To open them, set `SWAGGER_LOGIN` and `SWAGGER_PASSWORD`
+in `.env` and restart the backend: without both the page does not exist.
+
 Or start each part by hand:
 
 ```bash

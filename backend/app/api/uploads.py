@@ -107,7 +107,11 @@ def serialize_record(r: UploadRecord) -> Dict[str, Any]:
     }
 
 
-@router.post("/preview")
+@router.post(
+    "/preview",
+    summary="Match Zoom folders to lessons",
+    description="Uploads nothing: finds the lesson in the schedule by the recording time.",
+)
 def preview_folders(
     req: PreviewRequest,
     user: User = Depends(get_current_user),
@@ -123,7 +127,14 @@ class FailUploadRequest(BaseModel):
     details: str = Field(default="", max_length=500)
 
 
-@router.post("/init")
+@router.post(
+    "/init",
+    summary="Step 1: start an upload",
+    description=(
+        "Creates a history record and returns `record_id` and `upload_url`, where the browser sends the "
+        "video directly."
+    ),
+)
 def init_upload_endpoint(
     req: InitUploadRequest,
     request: Request,
@@ -193,7 +204,14 @@ def init_upload_endpoint(
     }
 
 
-@router.put("/{record_id}/chunk")
+@router.put(
+    "/{record_id}/chunk",
+    summary="Step 2 (fallback): send a chunk through the server",
+    description=(
+        "For when YouTube cannot be reached directly. The body is raw bytes; the `Content-Range` header is "
+        "required. An empty body with `bytes */TOTAL` asks how much has arrived."
+    ),
+)
 async def upload_chunk_proxy(
     record_id: int,
     request: Request,
@@ -246,7 +264,11 @@ async def upload_chunk_proxy(
     return {"status": "incomplete", "range": range_hdr}
 
 
-@router.post("/{record_id}/complete")
+@router.post(
+    "/{record_id}/complete",
+    summary="Step 3: finish an upload",
+    description="Sets the cover, adds the video to a playlist and, if `sync_lms=true`, to the LMS lesson.",
+)
 def complete_upload_endpoint(
     record_id: int,
     req: CompleteUploadRequest,
@@ -298,7 +320,7 @@ def complete_upload_endpoint(
     }
 
 
-@router.post("/{record_id}/fail")
+@router.post("/{record_id}/fail", summary="Report that an upload failed")
 def fail_upload_endpoint(
     record_id: int,
     req: FailUploadRequest,
@@ -316,7 +338,7 @@ def fail_upload_endpoint(
     return {"record": serialize_record(rec)}
 
 
-@router.get("/history")
+@router.get("/history", summary="Upload history")
 def list_history(
     limit: int = Query(default=100, ge=1, le=500),
     user: User = Depends(get_current_user),
@@ -332,7 +354,11 @@ def list_history(
     return {"records": [serialize_record(r) for r in records]}
 
 
-@router.get("/export-csv")
+@router.get(
+    "/export-csv",
+    summary="History as CSV",
+    description="`kind`: `youtube` or `lms`.",
+)
 def export_history_csv(
     kind: str = Query(default="youtube"),
     user: User = Depends(get_current_user),
@@ -377,7 +403,11 @@ def export_history_csv(
     )
 
 
-@router.delete("/{record_id}")
+@router.delete(
+    "/{record_id}",
+    summary="Delete a history record",
+    description="The video stays on YouTube.",
+)
 def delete_record(
     record_id: int,
     user: User = Depends(get_current_user),
@@ -395,7 +425,11 @@ def delete_record(
     return {"deleted": True}
 
 
-@router.delete("")
+@router.delete(
+    "",
+    summary="Clear my whole history",
+    description="**Deletes every record for good.** The videos stay on YouTube.",
+)
 def clear_all_history(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

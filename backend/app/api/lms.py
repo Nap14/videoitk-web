@@ -43,7 +43,11 @@ def _get_sample_course_id(db: Session, user_id: int) -> str:
     return slot.lms_course_id if slot else ""
 
 
-@router.get("/status")
+@router.get(
+    "/status",
+    summary="State of the LMS token",
+    description="`verify=true` checks the token with a request to SendPulse.",
+)
 def get_lms_status(
     verify: bool = Query(default=False),
     user: User = Depends(get_current_user),
@@ -62,7 +66,11 @@ def get_lms_status(
     return inspect_lms_token(user, verify_online=False, db=db)
 
 
-@router.put("/token")
+@router.put(
+    "/token",
+    summary="Save the LMS token",
+    description="Stored encrypted. The school's ID can be changed only by an admin.",
+)
 def update_lms_token(
     req: UpdateLmsTokenRequest,
     user: User = Depends(get_current_user),
@@ -98,7 +106,11 @@ def update_lms_token(
     return inspect_lms_token(user, verify_online=False, db=db)
 
 
-@router.get("/courses")
+@router.get(
+    "/courses",
+    summary="The teacher's SendPulse courses",
+    description="A token problem comes in the `error` field, not as an error code.",
+)
 def list_lms_courses(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -182,7 +194,11 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
     return rec
 
 
-@router.post("/sync-record/{record_id}")
+@router.post(
+    "/sync-record/{record_id}",
+    summary="Add a video to its LMS lesson",
+    description="For one history record. The result is in `lms_status` and `lms_details`.",
+)
 def sync_record_endpoint(
     record_id: int,
     user: User = Depends(get_current_user),
@@ -208,7 +224,11 @@ def sync_record_endpoint(
     }
 
 
-@router.post("/retry-pending")
+@router.post(
+    "/retry-pending",
+    summary="Sync everything missing from the LMS",
+    description="Stops if the LMS token is not valid.",
+)
 def retry_all_pending_lms(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -245,7 +265,14 @@ def retry_all_pending_lms(
     }
 
 
-@router.post("/sync-csv")
+@router.post(
+    "/sync-csv",
+    summary="Sync the LMS from a CSV report",
+    description=(
+        "Columns: Date (`dd.mm.YYYY HH:MM` in school time), Course, YouTube URL. The same file sent again "
+        "makes no duplicates. Up to 5 MB."
+    ),
+)
 def sync_from_youtube_csv(
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),

@@ -27,7 +27,11 @@ router = APIRouter(prefix="/api/admin/covers", tags=["admin"])
 NOT_FOUND = "Якоїсь з обкладинок уже немає. Оновіть список."
 
 
-@router.get("")
+@router.get(
+    "",
+    summary="Covers of every teacher",
+    description="`used_by`: who uses it; `copy_group`: identical images.",
+)
 def list_covers(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     covers = all_covers(db)
     usage = cover_usage(db)
@@ -57,7 +61,11 @@ class MergeCovers(BaseModel):
     remove_ids: List[int] = Field(..., min_length=1, max_length=200)
 
 
-@router.post("/merge")
+@router.post(
+    "/merge",
+    summary="Join copies into one cover",
+    description="Everyone who used `remove_ids` is moved to `keep_id`.",
+)
 def merge(req: MergeCovers, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     if set(req.remove_ids) <= {req.keep_id}:
         raise HTTPException(status_code=400, detail="Оберіть щонайменше дві обкладинки")
@@ -71,7 +79,11 @@ class DeleteCovers(BaseModel):
     ids: List[int] = Field(..., min_length=1, max_length=200)
 
 
-@router.post("/delete")
+@router.post(
+    "/delete",
+    summary="Delete covers nobody uses",
+    description="If any of them is in use, the answer is 409.",
+)
 def delete(req: DeleteCovers, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     try:
         return {"freed_bytes": delete_unused_covers(db, req.ids)}
