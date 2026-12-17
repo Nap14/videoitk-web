@@ -198,6 +198,8 @@ class UploadRecord(Base):
     lms_lesson_name = Column(String(255), nullable=True)
     lms_status = Column(String(32), nullable=False, default="pending")
     lms_details = Column(String(512), nullable=False, default="")
+    # The error the superadmin marked as solved; a different error, or a new failed LMS sync, is shown again
+    resolved_problem = Column(String(512), nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

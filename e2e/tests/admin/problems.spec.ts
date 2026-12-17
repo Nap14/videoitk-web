@@ -23,6 +23,19 @@ test.describe('Помилки завантажень', () => {
     await expect(admin.problems).toContainText('Помилок немає');
   });
 
+  test('a problem marked as solved leaves the list and can be taken back', async ({ asSuperadmin, uploadProblems }) => {
+    await uploadProblems.show({ teacher: 'Викладач Перший', details: 'помилка обкладинки: 403' });
+    const admin = await asSuperadmin.goToAdmin();
+    await admin.openSection('Помилки');
+
+    await admin.markProblemSolved();
+    await expect(admin.problems).toContainText('Помилок немає');
+    await expect(admin.problems).not.toContainText('помилка обкладинки: 403');
+
+    await admin.takeBackSolvedProblem();
+    await expect(admin.problems).toContainText('помилка обкладинки: 403');
+  });
+
   test('a guide written for a new error reaches the teacher at once', async ({
     asSuperadmin,
     uploadProblems,

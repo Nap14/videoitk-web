@@ -20,7 +20,7 @@ from app.core.features import FEATURES, feature_enabled
 from app.core.secret_store import get_shared_youtube_token, get_user_youtube_token
 from app.core.security import require_superadmin
 from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User, UserFeature
-from app.services.problem_service import PROBLEM_DAYS, list_problems
+from app.services.problem_service import PROBLEM_DAYS, list_problems, set_resolved
 from app.services.storage_service import storage_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -146,6 +146,19 @@ def storage(
 @router.get("/problems")
 def problems(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {"days": PROBLEM_DAYS, "problems": list_problems(db)}
+
+
+class ResolveRequest(BaseModel):
+    resolved: bool
+
+
+@router.put("/problems/{record_id}/resolved")
+def resolve_problem(
+    record_id: int, req: ResolveRequest, _: User = Depends(require_superadmin), db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    if not set_resolved(db, record_id, req.resolved):
+        raise HTTPException(status_code=404, detail="Цієї помилки вже немає. Оновіть список")
+    return {"id": record_id, "resolved": req.resolved}
 
 
 # --- Features per account --------------------------------------------------------------------

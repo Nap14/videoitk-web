@@ -167,6 +167,7 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
     rec.lms_status = st
     rec.lms_lesson_name = lesson_name
     rec.lms_details = details
+    rec.resolved_problem = None
 
     if st == "auth_error":
         user.lms_last_api_ok = False

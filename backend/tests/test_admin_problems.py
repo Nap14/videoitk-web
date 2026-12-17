@@ -144,3 +144,38 @@ def test_refusal_keeps_the_reason_from_sendpulse(sendpulse) -> None:
 
     sendpulse.answers = [(422, ["odd"])]
     assert sendpulse.sync()[2] == "Помилка API SendPulse (422)"
+
+
+def _resolve(client, hdr, rec: int, resolved: bool = True):
+    return client.put(f"/api/admin/problems/{rec}/resolved", headers=hdr, json={"resolved": resolved})
+
+
+def test_solved_problem_is_hidden_and_can_be_taken_back(client, make_user) -> None:
+    boss, t = make_user(role="superadmin"), make_user()
+    rec = _add(t, youtube_status="uploaded", youtube_url=URL, lms_status="synced", youtube_details="помилка обкладинки: 403")
+    fine = _add(t, course_name="ok", youtube_status="uploaded", youtube_url=URL, lms_status="synced")
+    before = _listed(client, boss)[rec]
+
+    for role in ("teacher", "admin"):
+        assert _resolve(client, make_user(role=role), rec).status_code == 403
+    assert _resolve(client, boss, fine).status_code == 404
+    assert _resolve(client, boss, 10**8).status_code == 404
+
+    assert _resolve(client, boss, rec).status_code == 200
+    assert rec not in _listed(client, boss)
+    assert _resolve(client, boss, rec, False).status_code == 200
+    assert _listed(client, boss)[rec] == before  # the time of the error did not move
+
+
+def test_solved_problem_returns_when_the_sync_fails_again(client, make_user, sendpulse) -> None:
+    boss, t = make_user(role="superadmin"), make_user()
+    details = "Не вказано LMS School ID"
+    rec = _add(t, youtube_status="uploaded", youtube_url=URL, lms_course_id="5", lms_status="failed", lms_details=details)
+    older = _add(t, course_name="Go", youtube_status="failed")
+    newer = _add(t, course_name="Go", youtube_status="failed")
+    for i in (rec, newer):
+        assert _resolve(client, boss, i).status_code == 200
+    assert not {rec, older, newer} & set(_listed(client, boss))
+
+    assert client.post(f"/api/lms/sync-record/{rec}", headers=t).json()["lms_status"] != "synced"  # no token
+    assert rec in _listed(client, boss)

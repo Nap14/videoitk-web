@@ -44,6 +44,14 @@ export class AdminPage extends BasePage {
     await this.problems.getByRole('button', { name: 'Оновити' }).click();
   }
 
+  async markProblemSolved(): Promise<void> {
+    await this.problems.getByRole('button', { name: 'Вирішено' }).click();
+  }
+
+  async takeBackSolvedProblem(): Promise<void> {
+    await this.problems.getByRole('button', { name: 'Повернути' }).click();
+  }
+
   /** «Написати» next to a problem that has no guide yet. */
   async writeGuideForProblem(): Promise<void> {
     await this.problems.getByRole('button', { name: 'Інструкції ще немає. Написати' }).click();
