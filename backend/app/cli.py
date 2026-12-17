@@ -145,7 +145,9 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
 
     tables = Base.metadata.sorted_tables  # parents before children (FK order)
     with target.connect() as c:
-        busy = [t.name for t in tables if c.execute(select(func.count()).select_from(t)).scalar()]
+        filled = [t.name for t in tables if c.execute(select(func.count()).select_from(t)).scalar()]
+    # a new database already has the starting guides from the migration: replaced by the source's, not a reason to stop
+    busy = [name for name in filled if name != "error_guides"]
     if busy and not a.replace:
         sys.exit(
             f"Цільова база не порожня (таблиці: {', '.join(busy)}). Копіювати можна лише в порожню, "
@@ -175,7 +177,7 @@ def cmd_copy_from_sqlite(a: argparse.Namespace) -> None:
         return out
 
     with source.connect() as src, target.begin() as dst:
-        if busy:  # same transaction: if the copy fails, the old content stays
+        if filled:  # same transaction: if the copy fails, the old content stays
             names = ", ".join(t.name for t in tables)
             if target.dialect.name == "postgresql":
                 dst.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
