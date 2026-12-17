@@ -16,6 +16,11 @@ export class ZoomFolders {
     return root;
   }
 
+  /** The video disappears from the disk after the folder was chosen. */
+  deleteVideo(folder: string, videoFileName: string): void {
+    rmSync(join(folder, videoFileName));
+  }
+
   cleanup(): void {
     for (const r of this.roots.splice(0)) rmSync(r, { recursive: true, force: true });
   }

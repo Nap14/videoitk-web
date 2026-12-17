@@ -422,6 +422,11 @@ on('DELETE', /^\/api\/uploads$/, () => {
 });
 on('POST', /^\/api\/uploads\/(\d+)\/fail$/, () => ({ ok: true }));
 
+on('POST', /^\/api\/error-guides\/find$/, () => ({
+  guide: { id: 0, title: 'Приклад інструкції (демо)', phrases: [], steps: ['Тут будуть кроки, які допоможуть виправити помилку.'] },
+  contact: null,
+}));
+
 on('GET', /^\/api\/calendar\/status$/, () => calendarStatus());
 on('GET', /^\/api\/gradebook\/status$/, () => GRADEBOOK_OFF);
 on('GET', /^\/api\/gradebook\/reminders$/, () => ({ total_debts: 0, by_course: {}, items: [] }));

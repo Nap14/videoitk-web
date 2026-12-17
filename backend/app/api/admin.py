@@ -1,4 +1,5 @@
-"""Superadmin-only: features per account, and a usage overview (who joined, which parts they use).
+"""Superadmin-only: features per account, uploads that went wrong, and a usage overview (who joined, which parts
+they use).
 
 The overview has only counts and dates that the app already stores for its own work (no new tracking, no content
 such as video titles, tokens or lesson names). Teachers should know this page exists.
@@ -19,6 +20,7 @@ from app.core.features import FEATURES, feature_enabled
 from app.core.secret_store import get_shared_youtube_token, get_user_youtube_token
 from app.core.security import require_superadmin
 from app.models.entities import ScheduleSlot, Thumbnail, UploadRecord, User, UserFeature
+from app.services.problem_service import PROBLEM_DAYS, list_problems
 from app.services.storage_service import storage_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -139,6 +141,11 @@ def storage(
         **storage_usage(db, refresh=refresh),
         "covers_by_teacher": [{"name": name, "count": count, "bytes": int(size or 0)} for name, count, size in covers],
     }
+
+
+@router.get("/problems")
+def problems(_: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    return {"days": PROBLEM_DAYS, "problems": list_problems(db)}
 
 
 # --- Features per account --------------------------------------------------------------------

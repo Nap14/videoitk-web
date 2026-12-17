@@ -248,6 +248,17 @@ class GradebookIgnoredLesson(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class ErrorGuide(Base):
+    """What a teacher should do about an error; the superadmin edits these in «Керування»."""
+    __tablename__ = "error_guides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(120), nullable=False)
+    phrases = Column(Text, nullable=False)  # one per line: a guide fits an error whose text has any of them
+    steps = Column(Text, nullable=False)  # one per line
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 # --- Length guard -----------------------------------------------------------------------------
 # SQLite ignores VARCHAR(n) limits, PostgreSQL rejects longer values with an error (e.g. a long
 # YouTube error message in youtube_details would turn a finished upload into a 500). Every mapped

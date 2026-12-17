@@ -9,7 +9,19 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.api import admin, admin_covers, auth, calendar, gradebook, lms, schedule, thumbnails, uploads, youtube
+from app.api import (
+    admin,
+    admin_covers,
+    auth,
+    calendar,
+    error_guides,
+    gradebook,
+    lms,
+    schedule,
+    thumbnails,
+    uploads,
+    youtube,
+)
 from app.core.config import settings
 from app.core.database import run_migrations
 
@@ -52,6 +64,7 @@ async def security_headers(request: Request, call_next):  # type: ignore[no-unty
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(admin_covers.router)
+app.include_router(error_guides.router)
 app.include_router(lms.router)
 app.include_router(thumbnails.router)
 app.include_router(schedule.router)

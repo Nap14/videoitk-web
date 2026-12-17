@@ -6,11 +6,14 @@ export class UploadRow {
   readonly manualCourseInput: Locator;
   readonly uploadButton: Locator;
   readonly backToListButton: Locator;
+  /** Opened by «Що робити?» next to an error */
+  readonly errorHelp: Locator;
 
   constructor(readonly root: Locator) {
     this.courseSelect = root.getByRole('combobox', { name: 'Курс', exact: true });
     this.manualCourseInput = root.getByRole('textbox', { name: 'Назва курсу' });
     this.uploadButton = root.getByRole('button', { name: 'Завантажити', exact: true });
+    this.errorHelp = root.getByRole('status');
     this.backToListButton = root.getByRole('button', { name: 'Список' });
   }
 
@@ -30,6 +33,10 @@ export class UploadRow {
 
   async backToCourseList(): Promise<void> {
     await this.backToListButton.click();
+  }
+
+  async openErrorHelp(): Promise<void> {
+    await this.root.getByRole('button', { name: 'Що робити?' }).click();
   }
 
   async startUpload(): Promise<void> {

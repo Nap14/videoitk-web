@@ -30,6 +30,17 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+/** Throws when the file was deleted, moved or changed on the disk after the folder was chosen. */
+export async function assertFileReadable(file: File): Promise<void> {
+  try {
+    await file.slice(0, 1).arrayBuffer();
+  } catch {
+    throw new Error(
+      'Файл відео недоступний: його видалили, перемістили або змінили на диску. Оберіть папку ще раз. Якщо це відео вже завантажували, воно є в «Історії»'
+    );
+  }
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function directRequest(uploadUrl: string, contentRange: string, body: Blob | null, mime: string): Promise<SessionReply> {
@@ -153,6 +164,9 @@ export async function uploadVideoResumable(params: {
     }
 
     if (reply.kind === 'fatal') throw new Error(reply.reason);
+
+    // The browser reports a missing file as a network error too; waiting will not bring it back.
+    await assertFileReadable(file);
 
     // Retryable: wait with exponential backoff, then ask YouTube where to resume from.
     attempts += 1;

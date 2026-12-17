@@ -4,6 +4,7 @@ import base64
 import json
 import logging
 import re
+import time
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -18,6 +19,23 @@ from app.models.entities import SchoolSettings, UploadRecord, User
 YELLOW_WARNING_SECONDS = 2 * 3600  # Warn yellow when <= 2 hours left on token
 
 logger = logging.getLogger("videoitk.lms")
+
+# SendPulse answers 409 when the lesson was changed at the same moment; the next try starts from its fresh content
+CONFLICT_DELAYS_SEC = (2, 5)
+
+
+def _refusal_reason(res: requests.Response) -> str:
+    """SendPulse's own explanation of an error, one short line ('' if it gave none)."""
+    try:
+        data = res.json()
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    text = data.get("message") or data.get("error") or data.get("errors") or ""
+    if not isinstance(text, str):
+        text = json.dumps(text, ensure_ascii=False)
+    return " ".join(text.split())[:200]
 
 
 def get_school_settings(db: Session) -> SchoolSettings:
@@ -439,24 +457,31 @@ class SendPulseLmsClient:
 
             name = lesson.get("name", "N/A")
             lesson_id = lesson.get("id")
-            lesson_obj = self.get_lesson_content(school_id, course_id, lesson_id)
-            if not lesson_obj:
-                return "failed", name, "Не вдалося завантажити вміст уроку"
-
-            updated = self.content_service.update_video(lesson_obj, video_url)
             url = f"{self.BASE_URL}/courses/{school_id}/{course_id}/lesson/{lesson_id}"
-            body = {
-                **lesson,
-                **lesson_obj,
-                "content": updated["content"],
-                "courseId": int(course_id),
-            }
-            res = requests.put(url, headers=self.headers, json=body, timeout=15)
+            for delay in (*CONFLICT_DELAYS_SEC, None):
+                lesson_obj = self.get_lesson_content(school_id, course_id, lesson_id)
+                if not lesson_obj:
+                    return "failed", name, "Не вдалося завантажити вміст уроку"
+                updated = self.content_service.update_video(lesson_obj, video_url)
+                body = {
+                    **lesson,
+                    **lesson_obj,
+                    "content": updated["content"],
+                    "courseId": int(course_id),
+                }
+                res = requests.put(url, headers=self.headers, json=body, timeout=15)
+                if res.status_code != 409 or delay is None:
+                    break
+                time.sleep(delay)
             if res.status_code in (401, 403):
                 return "auth_error", name, "Токен LMS стух (401/403)"
             if res.status_code in (200, 204):
                 return "synced", name, "Кнопку відео оновлено"
-            return "failed", name, f"Помилка API SendPulse ({res.status_code})"
+            reason = _refusal_reason(res)
+            logger.warning(
+                "SendPulse refused lesson %s of course %s: %s %s", lesson_id, course_id, res.status_code, reason
+            )
+            return "failed", name, f"Помилка API SendPulse ({res.status_code})" + (f": {reason}" if reason else "")
         except RuntimeError as exc:
             if "LMS_AUTH_ERROR" in str(exc):
                 return "auth_error", None, "Токен LMS стух (401/403)"
