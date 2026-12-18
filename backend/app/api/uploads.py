@@ -26,6 +26,7 @@ from app.services.youtube_service import (
     get_valid_youtube_credentials,
     init_resumable_upload,
     proxy_chunk_to_youtube,
+    split_course_part,
 )
 
 logger = logging.getLogger("videoitk.uploads")
@@ -156,7 +157,9 @@ def init_upload_endpoint(
             detail="YouTube не підключено. Перейдіть у «Налаштування» та підключіть YouTube-акаунт.",
         )
 
-    youtube_title = f"{req.course_name}/{date_for_title}{req.part_suffix}"
+    # "Курс/2 частина" typed into the course: the part goes to the suffix, the video to the course playlist
+    course_name, part_suffix = split_course_part(req.course_name.strip(), req.part_suffix)
+    youtube_title = f"{course_name}/{date_for_title}{part_suffix}"
     origin = request.headers.get("origin")
 
     rec = UploadRecord(
@@ -165,8 +168,8 @@ def init_upload_endpoint(
         recording_dt_iso=req.recording_dt_iso,
         lesson_date_str=req.lesson_date_str,
         timezone_used=req.timezone_used,
-        course_name=req.course_name,
-        part_suffix=req.part_suffix,
+        course_name=course_name,
+        part_suffix=part_suffix,
         lms_course_id=req.lms_course_id,
         thumbnail_id=usable_thumbnail_id(db, user, req.thumbnail_id),
         youtube_status="uploading",
@@ -178,7 +181,7 @@ def init_upload_endpoint(
         upload_url = init_resumable_upload(
             creds=creds,
             title=youtube_title,
-            description=f"Lesson: {req.course_name}",
+            description=f"Lesson: {course_name}",
             file_size_bytes=req.file_size_bytes,
             mime_type=req.mime_type,
             origin=origin,
