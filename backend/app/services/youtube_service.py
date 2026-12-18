@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 from google.auth.transport.requests import Request
@@ -288,18 +289,7 @@ def apply_post_upload_actions(
 
     if course_name:
         try:
-            pid = _find_playlist(yt, course_name) or _create_playlist(yt, course_name)
-            execute_with_retry(
-                yt.playlistItems().insert(
-                    part="snippet",
-                    body={
-                        "snippet": {
-                            "playlistId": pid,
-                            "resourceId": {"kind": "youtube#video", "videoId": video_id},
-                        }
-                    },
-                )
-            )
+            add_to_course_playlist(yt, course_name, video_id)
             notes.append("додано в плейлист")
         except Exception as exc:
             notes.append(f"помилка плейлиста: {exc}")
@@ -307,15 +297,114 @@ def apply_post_upload_actions(
     return {"details": ", ".join(notes) if notes else "завантажено"}
 
 
-def _find_playlist(yt: Any, title: str) -> Optional[str]:
-    req = yt.playlists().list(part="snippet", mine=True, maxResults=50)
+# "…/2 частина", "… 1-а частина", "… частина 2", "… Ч2", "… part 2" at the end of a course name: a part of one lesson
+_PART_RE = re.compile(
+    r"(?:^|[\s/\-_,]+)(?:(\d{1,2})\s*-?\s*(?:[аa]\s+)?частин[аи]|частин[аи]\s*(\d{1,2})|ч\.?\s*(\d{1,2})|part\s*(\d{1,2}))[\s/.]*$",
+    re.IGNORECASE,
+)
+
+
+def split_course_part(course_name: str, part_suffix: str = "") -> Tuple[str, str]:
+    """
+    Teachers sometimes write the part into the course name ("Курс/2 частина"): it then gets its own playlist.
+    Returns the course without it and the part as the usual " Ч2" suffix (a suffix given already wins).
+    """
+    m = _PART_RE.search(course_name or "")
+    if not m or m.start() == 0:
+        return course_name, part_suffix
+    num = next(g for g in m.groups() if g)
+    return course_name[: m.start()].rstrip(" /-_,"), part_suffix or f" Ч{int(num)}"
+
+
+def _title_words(title: str) -> List[str]:
+    low = (title or "").lower().replace("’", "'")
+    return re.findall(r"[a-zа-яіїєґ']+|\d+(?:\.\d+)?", low)
+
+
+def _playlist_key(title: str) -> str:
+    """Spaces around "/", a trailing "/" and letter case do not make another playlist."""
+    return " ".join(re.sub(r"\s*/\s*", "/", split_course_part(title)[0].lower()).split()).strip(" /")
+
+
+MAX_EXTRA_PLAYLIST_WORDS = 2
+
+
+def pick_course_playlist(playlists: List[Dict[str, Any]], course_name: str) -> Optional[str]:
+    """
+    The teacher's playlist for a course: the same title; else the same title written a bit differently
+    ("Курс/ Група/Шевченко/"); else the only playlist that has all words of the course and at most two more
+    ("Шевченко" -> "Шевченко Анна"). Ties go to the playlist with more videos. None: create a new one.
+    """
+    for same in (
+        lambda p: p["snippet"]["title"] == course_name,
+        lambda p: _playlist_key(p["snippet"]["title"]) == _playlist_key(course_name),
+    ):
+        found = [p for p in playlists if same(p)]
+        if found:
+            return str(max(found, key=_video_count)["id"])
+
+    words = set(_title_words(split_course_part(course_name)[0]))
+    if len(words) < 2:
+        return None
+    best: List[Tuple[int, Dict[str, Any]]] = []
+    for p in playlists:
+        title_words = set(_title_words(split_course_part(p["snippet"]["title"])[0]))
+        extra = len(title_words - words)
+        if words <= title_words and extra <= MAX_EXTRA_PLAYLIST_WORDS:
+            best.append((extra, p))
+    if not best:
+        return None
+    fewest = min(e for e, _ in best)
+    found = [p for e, p in best if e == fewest]
+    return str(max(found, key=_video_count)["id"])
+
+
+def _video_count(p: Dict[str, Any]) -> int:
+    return int((p.get("contentDetails") or {}).get("itemCount") or 0)
+
+
+def _list_playlists(yt: Any) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    req = yt.playlists().list(part="snippet,contentDetails", mine=True, maxResults=50)
     while req:
         res = req.execute()
-        for item in res.get("items", []):
-            if item["snippet"]["title"] == title:
-                return str(item["id"])
+        out += res.get("items", [])
         req = yt.playlists().list_next(req, res)
-    return None
+    return out
+
+
+# A playlist made a second ago is not ready yet: YouTube answers the insert with 409 "alreadyExists"
+FRESH_PLAYLIST_DELAYS_SEC: Sequence[float] = (3, 8, 15)
+
+
+def _is_already_exists(exc: Exception) -> bool:
+    if not isinstance(exc, HttpError) or int(getattr(exc.resp, "status", 0) or 0) != 409:
+        return False
+    return any(isinstance(d, dict) and d.get("reason") == "alreadyExists" for d in (exc.error_details or []))
+
+
+def add_to_course_playlist(
+    yt: Any,
+    course_name: str,
+    video_id: str,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    """Puts the video into the course playlist (found or made); returns the playlist id."""
+    pid = pick_course_playlist(_list_playlists(yt), course_name)
+    fresh = pid is None
+    if pid is None:
+        pid = _create_playlist(yt, split_course_part(course_name)[0])
+    body = {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
+    delays = FRESH_PLAYLIST_DELAYS_SEC if fresh else ()
+    for attempt in range(len(delays) + 1):
+        try:
+            execute_with_retry(yt.playlistItems().insert(part="snippet", body=body), sleep=sleep)
+            return pid
+        except HttpError as exc:
+            if attempt >= len(delays) or not _is_already_exists(exc):
+                raise
+            sleep(delays[attempt])
+    raise AssertionError("unreachable")
 
 
 def _create_playlist(yt: Any, title: str) -> str:
