@@ -451,7 +451,7 @@ class SendPulseLmsClient:
 
         d_str = lesson_date.strftime("%d.%m.%y")
         try:
-            lesson = self.get_lesson_by_name(school_id, course_id, d_str)
+            lesson = self.get_lesson_by_name(school_id, course_id, lesson_date.date())
             if not lesson:
                 return "failed", None, f"Урок з датою '{d_str}' не знайдено в курсі {course_id}"
 
@@ -501,15 +501,20 @@ class SendPulseLmsClient:
         data = res.json()
         return data if isinstance(data, list) else data.get("data", [])
 
-    def get_lesson_by_name(self, sid: str, cid: str, date_fragment: str) -> Optional[Dict[str, Any]]:
-        lessons_raw = self.get_lessons(sid, cid)
-        for sec in reversed(lessons_raw):
+    def get_lesson_by_name(self, sid: str, cid: str, lesson_date: date) -> Optional[Dict[str, Any]]:
+        """
+        The lesson whose name carries the date with its year: "17.12.26", "17.12.2026", "17/12/26",
+        "17-12-2026", "2026-12-17", "17 грудня 2026". "17.12" alone is not enough: a course can run longer
+        than a year. The last such lesson wins.
+        """
+        found: Optional[Dict[str, Any]] = None
+        for sec in self.get_lessons(sid, cid):
             if not isinstance(sec, dict):
                 continue
-            for les in reversed(sec.get("lessons", [])):
-                if isinstance(les, dict) and date_fragment in (les.get("name") or ""):
-                    return les
-        return None
+            for les in sec.get("lessons", []):
+                if isinstance(les, dict) and lesson_name_has_date(les.get("name") or "", lesson_date):
+                    found = les
+        return found
 
     def get_lesson_content(self, sid: str, cid: str, lid: Any) -> Optional[Dict[str, Any]]:
         for les in reversed(self.get_lessons(sid, cid, content=True)):
@@ -632,7 +637,11 @@ class SendPulseLmsClient:
 
 # A full date anywhere ("30.11.26", "30.11.2026."), or a short "30.11" only at the very start: a short
 # pattern anywhere would also eat version numbers like "Game Space 2.0".
-_FULL_DATE_RE = re.compile(r"(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?![\d])\.?")
+_FULL_DATE_RE = re.compile(
+    r"(?<![\d./-])(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}"
+    r"|\d{1,2}\s+(?:січ|лют|берез|квіт|трав|черв|лип|серп|верес|жовт|листопад|груд)[а-яіїєґ]*\s+\d{4})(?![\d])\.?",
+    re.IGNORECASE,
+)
 _LEADING_SHORT_DATE_RE = re.compile(r"^\s*\d{1,2}\.\d{1,2}(?![\d])\.?")
 _EDGE_PUNCT = " \t.,:;-–—|/"
 
@@ -653,11 +662,25 @@ def extract_lesson_topic(raw_lesson_name: str) -> str:
     return cleaned.strip(_EDGE_PUNCT).strip()
 
 
-def _lesson_name_has_date(name: str, d: date) -> bool:
-    for frag in (d.strftime("%d.%m.%y"), d.strftime("%d.%m.%Y")):
-        if re.search(r"(?<![\d])" + re.escape(frag) + r"(?![\d])", name):
-            return True
-    return False
+_UK_MONTHS = ("січ", "лют", "берез", "квіт", "трав", "черв", "лип", "серп", "верес", "жовт", "листопад", "груд")
+_NUM_DATE_RE = re.compile(r"(?<![\d.,/-])(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?(?![\d])(?![./-]\d)")
+_ISO_DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
+_WORD_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\s+([а-яіїєґ]+)(?:\s+(\d{4}))?", re.IGNORECASE)
+
+
+def lesson_name_has_date(name: str, d: date) -> bool:
+    """The name has this date together with its year (2 or 4 digits); a date without a year does not count."""
+    dates = [(int(m.group(3)), int(m.group(2)), m.group(1)) for m in _ISO_DATE_RE.finditer(name)]
+    dates += [(int(m.group(1)), int(m.group(2)), m.group(3)) for m in _NUM_DATE_RE.finditer(name)]
+    for m in _WORD_DATE_RE.finditer(name):
+        word = m.group(2).lower()
+        month = next((i + 1 for i, stem in enumerate(_UK_MONTHS) if word.startswith(stem)), 0)
+        if month:
+            dates.append((int(m.group(1)), month, m.group(3)))
+    return any(
+        (day, month) == (d.day, d.month) and year is not None and int(year) in (d.year, d.year % 100)
+        for day, month, year in dates
+    )
 
 
 def _topics_from_upload_records(
@@ -709,7 +732,7 @@ def resolve_topics_for_dates(
                     if not name:
                         continue
                     for d in wanted:
-                        if d.isoformat() not in out and _lesson_name_has_date(name, d):
+                        if d.isoformat() not in out and lesson_name_has_date(name, d):
                             topic = extract_lesson_topic(name)
                             if topic:
                                 out[d.isoformat()] = topic
