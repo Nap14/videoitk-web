@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ErrorHelp } from '../components/ErrorHelp';
+import { LmsLessonPicker } from '../components/LmsLessonPicker';
 import { apiFetch, getStoredToken } from '../lib/api';
 import { lmsStatusBadgeClass, lmsStatusLabel, youtubeStatusLabel } from '../lib/statusLabels';
 import type { LmsHealth, UploadRecordItem } from '../lib/types';
@@ -23,6 +24,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
   const [retryingAll, setRetryingAll] = useState(false);
   const [syncingId, setSyncingId] = useState<number | null>(null);
   const [banner, setBanner] = useState('');
+  /** The record whose LMS lesson the teacher is picking by hand */
+  const [pickingFor, setPickingFor] = useState<UploadRecordItem | null>(null);
 
   const loadHistory = async () => {
     setLoading(true);
@@ -38,7 +41,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
     void loadHistory();
   }, []);
 
-  const handleSyncSingle = async (id: number) => {
+  const handleSyncSingle = async (id: number, lessonId?: number) => {
     setSyncingId(id);
     setBanner('');
     try {
@@ -49,7 +52,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
         lms_details: string;
         lms_health: LmsHealth;
         gradebook_topic_synced?: boolean;
-      }>(`/api/lms/sync-record/${id}`, { method: 'POST' });
+      }>(`/api/lms/sync-record/${id}`, {
+        method: 'POST',
+        ...(lessonId !== undefined ? { body: JSON.stringify({ lesson_id: lessonId }) } : {}),
+      });
 
       onLmsHealthChange(res.lms_health);
       if (res.gradebook_topic_synced) onGradebookChanged?.();
@@ -260,6 +266,16 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
                         ) : (
                           <div className="text-[11px] text-slate-400">{r.lms_details}</div>
                         ))}
+                      {r.lms_status === 'failed' && r.youtube_url && r.lms_details.includes('не знайдено в курсі') && (
+                        <button
+                          type="button"
+                          disabled={syncingId === r.id}
+                          onClick={() => setPickingFor(r)}
+                          className="mt-1 inline-flex items-center rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                        >
+                          Обрати урок
+                        </button>
+                      )}
                     </td>
 
                     <td className="px-4 py-3 text-right">
@@ -293,6 +309,18 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onLmsHealthChange, onG
             </table>
           </div>
         </div>
+      )}
+      {pickingFor && (
+        <LmsLessonPicker
+          recordId={pickingFor.id}
+          videoLabel={`${pickingFor.course_name}${pickingFor.part_suffix} ${pickingFor.lesson_date_str.split(' ')[0]}`}
+          onClose={() => setPickingFor(null)}
+          onPick={(lesson) => {
+            const id = pickingFor.id;
+            setPickingFor(null);
+            void handleSyncSingle(id, lesson.id);
+          }}
+        />
       )}
     </div>
   );

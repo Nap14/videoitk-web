@@ -142,7 +142,9 @@ def list_lms_courses(
     }
 
 
-def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> UploadRecord:
+def sync_single_upload_record(
+    db: Session, user: User, rec: UploadRecord, lesson_id: Optional[int] = None
+) -> UploadRecord:
     if not rec.youtube_url:
         rec.lms_status = "skipped"
         rec.lms_details = "Немає посилання на YouTube"
@@ -175,6 +177,7 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
         course_id=rec.lms_course_id,
         lesson_date=dt,
         video_url=rec.youtube_url,
+        lesson_id=lesson_id,
     )
     rec.lms_status = st
     rec.lms_lesson_name = lesson_name
@@ -194,16 +197,11 @@ def sync_single_upload_record(db: Session, user: User, rec: UploadRecord) -> Upl
     return rec
 
 
-@router.post(
-    "/sync-record/{record_id}",
-    summary="Add a video to its LMS lesson",
-    description="For one history record. The result is in `lms_status` and `lms_details`.",
-)
-def sync_record_endpoint(
-    record_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+class SyncRecordRequest(BaseModel):
+    lesson_id: Optional[int] = None
+
+
+def _own_record(db: Session, user: User, record_id: int) -> UploadRecord:
     rec = (
         db.query(UploadRecord)
         .filter(UploadRecord.id == record_id, UploadRecord.user_id == user.id)
@@ -211,8 +209,57 @@ def sync_record_endpoint(
     )
     if not rec:
         raise HTTPException(status_code=404, detail="Запис не знайдено")
+    return rec
 
-    updated = sync_single_upload_record(db, user, rec)
+
+@router.get(
+    "/sync-record/{record_id}/lessons",
+    summary="Lessons of the record's LMS course",
+    description="To pick the lesson by hand when none has the lesson date in its name.",
+)
+def list_record_lessons(
+    record_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    rec = _own_record(db, user, record_id)
+    if not rec.lms_course_id:
+        raise HTTPException(status_code=400, detail="Для цього запису не вказано курс LMS")
+    if not user.lms_token:
+        raise HTTPException(status_code=400, detail="Спочатку додайте токен SendPulse LMS у налаштуваннях")
+    school_id = get_effective_school_id(db, user)
+    if not school_id:
+        raise HTTPException(status_code=400, detail="Не вказано LMS School ID школи")
+    try:
+        lessons = SendPulseLmsClient(user.lms_token).list_lessons(school_id, rec.lms_course_id)
+    except RuntimeError as exc:
+        if "LMS_AUTH_ERROR" in str(exc):
+            raise HTTPException(status_code=400, detail="Токен LMS стух (401/403): оновіть його в налаштуваннях") from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "course_id": rec.lms_course_id,
+        "lessons": [
+            {"id": les["id"], "name": str(les.get("name") or ""), "section": les["section"]} for les in lessons
+        ],
+    }
+
+
+@router.post(
+    "/sync-record/{record_id}",
+    summary="Add a video to its LMS lesson",
+    description=(
+        "For one history record. The lesson is found by the date in its name, or give `lesson_id` "
+        "to use a lesson picked by hand. The result is in `lms_status` and `lms_details`."
+    ),
+)
+def sync_record_endpoint(
+    record_id: int,
+    req: Optional[SyncRecordRequest] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    rec = _own_record(db, user, record_id)
+    updated = sync_single_upload_record(db, user, rec, lesson_id=req.lesson_id if req else None)
     topic_synced = try_autosync_topic_to_gradebook(db, user, updated)
     return {
         "record_id": updated.id,

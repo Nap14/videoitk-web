@@ -4,6 +4,7 @@ import { SEED_SUPERADMIN } from '../config/env';
 import { App } from '../pages/app';
 import { newTeacher } from './factories';
 import { ApiTraffic } from './preview';
+import { LmsLessonsMock } from './lms-lessons-mock';
 import { ProblemsMock } from './problems-mock';
 import { YoutubeMock } from './youtube-mock';
 import { ZoomFolders } from './zoom-folder';
@@ -30,6 +31,8 @@ interface Fixtures {
   asSuperadmin: App;
   zoomFolders: ZoomFolders;
   youtube: YoutubeMock;
+  /** A video in «Історія» whose LMS lesson was not found by date, and the course lessons to pick from. */
+  lmsLessons: LmsLessonsMock;
   /** What «Керування» → «Помилки» gets from the server. */
   uploadProblems: ProblemsMock;
   /** A fresh preview link for this test (revoked afterwards). */
@@ -94,6 +97,12 @@ export const test = base.extend<Fixtures>({
   },
 
   uploadProblems: async ({ page }, use) => use(new ProblemsMock(page)),
+
+  lmsLessons: async ({ page }, use) => {
+    const mock = new LmsLessonsMock(page);
+    await mock.install();
+    await use(mock);
+  },
 
   youtube: async ({ page }, use) => {
     const mock = new YoutubeMock(page);
