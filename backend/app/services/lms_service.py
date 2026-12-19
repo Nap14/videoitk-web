@@ -438,9 +438,11 @@ class SendPulseLmsClient:
         course_id: str,
         lesson_date: datetime,
         video_url: str,
+        lesson_id: Optional[int] = None,
     ) -> Tuple[str, Optional[str], str]:
         """
-        Returns (status, lesson_name, details) where status is 'synced' | 'auth_error' | 'failed'
+        Returns (status, lesson_name, details) where status is 'synced' | 'auth_error' | 'failed'.
+        The lesson is found by the date in its name, or is the one the teacher picked (lesson_id).
         """
         if not self.token:
             return "auth_error", None, "Відсутній LMS токен"
@@ -451,7 +453,12 @@ class SendPulseLmsClient:
 
         d_str = lesson_date.strftime("%d.%m.%y")
         try:
-            lesson = self.get_lesson_by_name(school_id, course_id, lesson_date.date())
+            if lesson_id is not None:
+                lesson = next((les for les in self.list_lessons(school_id, course_id) if les.get("id") == lesson_id), None)
+                if not lesson:
+                    return "failed", None, f"Обраний урок не знайдено в курсі {course_id}"
+            else:
+                lesson = self.get_lesson_by_name(school_id, course_id, lesson_date.date())
             if not lesson:
                 return "failed", None, f"Урок з датою '{d_str}' не знайдено в курсі {course_id}"
 
@@ -500,6 +507,17 @@ class SendPulseLmsClient:
             return []
         data = res.json()
         return data if isinstance(data, list) else data.get("data", [])
+
+    def list_lessons(self, sid: str, cid: str) -> List[Dict[str, Any]]:
+        """Every lesson of the course in its order, each with the name of its section in "section"."""
+        out: List[Dict[str, Any]] = []
+        for sec in self.get_lessons(sid, cid):
+            if not isinstance(sec, dict):
+                continue
+            for les in sec.get("lessons", []) or []:
+                if isinstance(les, dict) and les.get("id") is not None:
+                    out.append({**les, "section": str(sec.get("name") or "")})
+        return out
 
     def get_lesson_by_name(self, sid: str, cid: str, lesson_date: date) -> Optional[Dict[str, Any]]:
         """

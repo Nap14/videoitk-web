@@ -338,6 +338,14 @@ on('POST', /^\/api\/lms\/sync-record\/(\d+)$/, (m) => {
   syncRecord(r);
   return { record_id: r.id, lms_status: r.lms_status, lms_lesson_name: r.lms_lesson_name, lms_details: r.lms_details, lms_health: lmsHealth(state) };
 });
+on('GET', /^\/api\/lms\/sync-record\/(\d+)\/lessons$/, (m) => {
+  const r = state.records.find((x) => x.id === Number(m[1]));
+  if (!r) throw new HttpError(404, 'Запис не знайдено');
+  return {
+    course_id: r.lms_course_id,
+    lessons: [1, 2, 3].map((n) => ({ id: n, name: `Заняття ${n} (демо)`, section: 'Модуль 1' })),
+  };
+});
 on('POST', /^\/api\/lms\/retry-pending$/, () => {
   const pending = state.records.filter((r) => r.lms_status !== 'synced');
   pending.forEach(syncRecord);
